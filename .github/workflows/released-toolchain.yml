@@ -1,0 +1,45 @@
+name: Released toolchain
+
+on:
+  workflow_call:
+    inputs:
+      package-paths:
+        description: Package directories, one per line. Use . for the repository root.
+        type: string
+        default: '.'
+
+permissions: {}
+
+jobs:
+  add:
+    name: Add with the released Hirsel
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install the public release
+        env:
+          HIRSEL_INSTALL_DIR: ${{ runner.temp }}/hirsel-release
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL https://hirsel.ai/install.sh -o "$RUNNER_TEMP/install-hirsel.sh"
+          sh "$RUNNER_TEMP/install-hirsel.sh" --no-modify-path
+          printf '%s\n' "$HIRSEL_INSTALL_DIR/bin" >> "$GITHUB_PATH"
+      - name: Add each package at the event commit
+        env:
+          PACKAGE_PATHS: ${{ inputs.package-paths }}
+        run: |
+          hirsel --version | sed -n '1p'
+          result=0
+          while IFS= read -r package_path; do
+            source="github:$GITHUB_REPOSITORY"
+            if [[ "$package_path" != . ]]; then
+              source="$source/$package_path"
+            fi
+            source="$source@$GITHUB_SHA"
+
+            scratch=$(mktemp -d "$RUNNER_TEMP/hirsel-consumer.XXXXXXXX")
+            printf 'Adding %s\n' "$source"
+            if ! (cd "$scratch" && hirsel new consumer && cd consumer && hirsel add "$source" </dev/null); then
+              result=1
+            fi
+            rm -rf "$scratch"
+          done <<< "$PACKAGE_PATHS"
+          exit "$result"
