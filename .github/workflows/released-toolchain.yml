@@ -7,6 +7,10 @@ on:
         description: Package directories, one per line. Use . for the repository root.
         type: string
         default: '.'
+      package-allow:
+        description: JSON object mapping package directories to comma-separated Hirsel grant names.
+        type: string
+        default: '{}'
 
 permissions: {}
 
@@ -17,6 +21,7 @@ jobs:
     steps:
       - name: Install the public release
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HIRSEL_INSTALL_DIR: ${{ runner.temp }}/hirsel-release
         run: |
           curl --proto '=https' --tlsv1.2 -fsSL https://hirsel.ai/install.sh -o "$RUNNER_TEMP/install-hirsel.sh"
@@ -25,6 +30,7 @@ jobs:
       - name: Add each package at the event commit
         env:
           PACKAGE_PATHS: ${{ inputs.package-paths }}
+          PACKAGE_ALLOW: ${{ inputs.package-allow }}
         run: |
           hirsel --version | sed -n '1p'
           result=0
@@ -34,10 +40,15 @@ jobs:
               source="$source/$package_path"
             fi
             source="$source@$GITHUB_SHA"
+            args=("$source")
+            allow=$(jq -r --arg path "$package_path" '.[$path] // empty' <<< "$PACKAGE_ALLOW")
+            if [[ -n "$allow" ]]; then
+              args+=(--allow "$allow")
+            fi
 
             scratch=$(mktemp -d "$RUNNER_TEMP/hirsel-consumer.XXXXXXXX")
             printf 'Adding %s\n' "$source"
-            if ! (cd "$scratch" && hirsel new consumer && cd consumer && hirsel add "$source" </dev/null); then
+            if ! (cd "$scratch" && hirsel new consumer && cd consumer && hirsel add "${args[@]}" </dev/null); then
               result=1
             fi
             rm -rf "$scratch"
