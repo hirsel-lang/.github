@@ -1,5 +1,9 @@
 name: Set up Hirsel from GitHub Releases
 description: Install the checksum-pinned Linux release published on GitHub.
+inputs:
+  fixtures:
+    description: Install the matching release fixture runner.
+    default: "false"
 outputs:
   root:
     description: Installed toolchain directory
@@ -9,15 +13,19 @@ runs:
   steps:
     - id: install
       shell: bash
+      env:
+        INSTALL_FIXTURES: ${{ inputs.fixtures }}
       run: |
         version=v0.4.4-pre
         case "$(uname -s):$(uname -m)" in
           Linux:x86_64)
             host=x86_64-unknown-linux-gnu
+            fixtures_sha256=4bc97d340e75a1ca6d93a402ddcb7ad3553d9b0e9e7efe90614fe79392f73265
             sha256=5c2233b2098f8f5be8e4e52f1a4720c9e563e03883ef8142515718d26c50f7dd
             ;;
           Linux:aarch64)
             host=aarch64-unknown-linux-gnu
+            fixtures_sha256=a8e33a477f2346f1220175298be7cb20aa1411256e037bdd6f8c31f47c608dc0
             sha256=35265f9c03f29065b80ee735fcc8b9e9ed31ab9eb8533e183c04926e955f5c7a
             ;;
           *)
@@ -25,11 +33,12 @@ runs:
             exit 1
             ;;
         esac
+        base="https://github.com/hirsel-lang/hirsel/releases/download/$version"
         archive="hirsel-$version-$host.tar.gz"
         download=$(mktemp -d "$RUNNER_TEMP/hirsel-download.XXXXXXXX")
         trap 'rm -rf "$download"' EXIT
         curl --proto '=https' --tlsv1.2 --retry 2 -fsSL \
-          "https://github.com/hirsel-lang/hirsel/releases/download/$version/$archive" \
+          "$base/$archive" \
           -o "$download/$archive"
         printf '%s  %s\n' "$sha256" "$download/$archive" | sha256sum --check --strict
         root=$(mktemp -d "$RUNNER_TEMP/hirsel-release.XXXXXXXX")
@@ -38,3 +47,12 @@ runs:
         printf 'root=%s\n' "$root" >> "$GITHUB_OUTPUT"
         printf 'HIRSEL_HOME=%s\n' "$root" >> "$GITHUB_ENV"
         printf '%s\n' "$root" >> "$GITHUB_PATH"
+        if [[ "$INSTALL_FIXTURES" == true ]]; then
+          companion="hirsel-fixtures-$version-$host.tar.gz"
+          curl --proto '=https' --tlsv1.2 --retry 2 -fsSL "$base/$companion" -o "$download/$companion"
+          printf '%s  %s\n' "$fixtures_sha256" "$download/$companion" | sha256sum --check --strict
+          fixtures=$(mktemp -d "$RUNNER_TEMP/hirsel-fixtures.XXXXXXXX")
+          tar -xzf "$download/$companion" -C "$fixtures"
+          test -x "$fixtures/hirsel-fixtures"
+          printf 'HIRSEL_FIXTURES=%s\n' "$fixtures/hirsel-fixtures" >> "$GITHUB_ENV"
+        fi
