@@ -19,14 +19,8 @@ jobs:
     name: Add with the released Hirsel
     runs-on: ubuntu-24.04
     steps:
-      - name: Install the public release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HIRSEL_INSTALL_DIR: ${{ runner.temp }}/hirsel-release
-        run: |
-          curl --proto '=https' --tlsv1.2 -fsSL https://hirsel.ai/install.sh -o "$RUNNER_TEMP/install-hirsel.sh"
-          sh "$RUNNER_TEMP/install-hirsel.sh" --no-modify-path
-          printf '%s\n' "$HIRSEL_INSTALL_DIR/bin" >> "$GITHUB_PATH"
+      - name: Install the published GitHub release
+        uses: hirsel-lang/.github/.github/actions/setup-hirsel-github@main
       - name: Add each package at the event commit
         env:
           PACKAGE_PATHS: ${{ inputs.package-paths }}
