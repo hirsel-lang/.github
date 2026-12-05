@@ -23,7 +23,9 @@ on:
         type: string
         default: '{}'
       add-paths:
-        description: Package directories a consumer adds from the released toolchain, one per line.
+        description: >-
+          Package directories a consumer adds from the released toolchain, one per line.
+          Empty skips the add job, for repositories that publish no library.
         type: string
         default: '.'
       backends:
@@ -60,6 +62,7 @@ permissions:
 
 jobs:
   add:
+    if: inputs.add-paths != ''
     uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@main
     with:
       package-paths: ${{ inputs.add-paths }}
