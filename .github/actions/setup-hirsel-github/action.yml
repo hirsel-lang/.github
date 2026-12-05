@@ -1,6 +1,9 @@
 name: Set up Hirsel from GitHub Releases
-description: Install the checksum-pinned Linux release published on GitHub.
+description: Install a checksum-pinned Linux release published on GitHub.
 inputs:
+  version:
+    description: Qualified release tag to install; empty selects the newest qualified release.
+    default: ""
   fixtures:
     description: Install the matching release fixture runner.
     default: "false"
@@ -15,21 +18,22 @@ runs:
       shell: bash
       env:
         INSTALL_FIXTURES: ${{ inputs.fixtures }}
+        HIRSEL_RELEASE: ${{ inputs.version }}
       run: |
-        version=v0.4.4-pre
-        case "$(uname -s):$(uname -m)" in
-          Linux:x86_64)
+        version=${HIRSEL_RELEASE:-v0.4.4-pre}
+        case "$version:$(uname -s):$(uname -m)" in
+          v0.4.4-pre:Linux:x86_64)
             host=x86_64-unknown-linux-gnu
             fixtures_sha256=4bc97d340e75a1ca6d93a402ddcb7ad3553d9b0e9e7efe90614fe79392f73265
             sha256=5c2233b2098f8f5be8e4e52f1a4720c9e563e03883ef8142515718d26c50f7dd
             ;;
-          Linux:aarch64)
+          v0.4.4-pre:Linux:aarch64)
             host=aarch64-unknown-linux-gnu
             fixtures_sha256=a8e33a477f2346f1220175298be7cb20aa1411256e037bdd6f8c31f47c608dc0
             sha256=35265f9c03f29065b80ee735fcc8b9e9ed31ab9eb8533e183c04926e955f5c7a
             ;;
           *)
-            echo 'This GitHub release has Linux assets for x86-64 and ARM64.' >&2
+            echo "No qualified Hirsel release $version for $(uname -s) $(uname -m); qualified: v0.4.4-pre on Linux x86-64 and ARM64." >&2
             exit 1
             ;;
         esac
