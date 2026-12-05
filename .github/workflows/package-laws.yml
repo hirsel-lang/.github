@@ -63,7 +63,7 @@ permissions:
 jobs:
   add:
     if: inputs.add-paths != ''
-    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@main
+    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@0ab09c127b80bdc067fd70829515e76ad1c3b02a
     with:
       package-paths: ${{ inputs.add-paths }}
       package-allow: ${{ inputs.allow }}
