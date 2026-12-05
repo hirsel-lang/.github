@@ -129,7 +129,7 @@ jobs:
           BACKEND: ${{ matrix.backend }}
           TEST_TIMEOUT: ${{ inputs.test-timeout }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           lines=${TESTS:-$PACKAGE_PATHS}
           out="$RUNNER_TEMP/laws"
           mkdir -p "$out"
