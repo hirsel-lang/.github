@@ -41,7 +41,7 @@ runs:
         archive="hirsel-$version-$host.tar.gz"
         download=$(mktemp -d "$RUNNER_TEMP/hirsel-download.XXXXXXXX")
         trap 'rm -rf "$download"' EXIT
-        curl --proto '=https' --tlsv1.2 --retry 2 -fsSL \
+        curl --proto '=https' --tlsv1.2 --retry 2 --retry-all-errors -fsSL \
           "$base/$archive" \
           -o "$download/$archive"
         printf '%s  %s\n' "$sha256" "$download/$archive" | sha256sum --check --strict
@@ -53,7 +53,7 @@ runs:
         printf '%s\n' "$root" >> "$GITHUB_PATH"
         if [[ "$INSTALL_FIXTURES" == true ]]; then
           companion="hirsel-fixtures-$version-$host.tar.gz"
-          curl --proto '=https' --tlsv1.2 --retry 2 -fsSL "$base/$companion" -o "$download/$companion"
+          curl --proto '=https' --tlsv1.2 --retry 2 --retry-all-errors -fsSL "$base/$companion" -o "$download/$companion"
           printf '%s  %s\n' "$fixtures_sha256" "$download/$companion" | sha256sum --check --strict
           fixtures=$(mktemp -d "$RUNNER_TEMP/hirsel-fixtures.XXXXXXXX")
           tar -xzf "$download/$companion" -C "$fixtures"
