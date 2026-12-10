@@ -63,7 +63,7 @@ permissions:
 jobs:
   add:
     if: inputs.add-paths != ''
-    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@115c18d158bddc4778bcada4237d6a8a91579768
+    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@cbd15b3df7f60fb5066086db27f07207b7040188
     with:
       package-paths: ${{ inputs.add-paths }}
       package-allow: ${{ inputs.allow }}
@@ -166,15 +166,17 @@ jobs:
 
           def refused(doc, what):
               print(f"::error::{what} for `{line}` was refused")
-              print(json.dumps(doc.get("result", doc), indent=2))
+              print(json.dumps({k: doc.get(k) for k in ("exit", "outcome", "error", "diagnostics", "unreadable") if k in doc}, indent=2))
 
-          listed = load(list_path)
-          ran = load(run_path)
+          listed_doc = load(list_path)
+          ran_doc = load(run_path)
+          listed = listed_doc.get("result") or {}
+          ran = ran_doc.get("result") or {}
           if "tests" not in listed:
-              refused(listed, "the test list")
+              refused(listed_doc, "the test list")
               sys.exit(1)
           if "tests" not in ran:
-              refused(ran, "the law run")
+              refused(ran_doc, "the law run")
               sys.exit(1)
 
           def key(test):
