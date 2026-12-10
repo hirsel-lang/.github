@@ -20,20 +20,20 @@ runs:
         INSTALL_FIXTURES: ${{ inputs.fixtures }}
         HIRSEL_RELEASE: ${{ inputs.version }}
       run: |
-        version=${HIRSEL_RELEASE:-v0.4.4-pre}
+        version=${HIRSEL_RELEASE:-v0.5.0-pre}
         case "$version:$(uname -s):$(uname -m)" in
-          v0.4.4-pre:Linux:x86_64)
+          v0.5.0-pre:Linux:x86_64)
             host=x86_64-unknown-linux-gnu
-            fixtures_sha256=4bc97d340e75a1ca6d93a402ddcb7ad3553d9b0e9e7efe90614fe79392f73265
-            sha256=5c2233b2098f8f5be8e4e52f1a4720c9e563e03883ef8142515718d26c50f7dd
+            fixtures_sha256=6004dd949306664a47d24bf972058662e9e7668d1bfe5fcdd0a6fc6879a56b18
+            sha256=eda627f13d9bb66ce0e5259860417d7ba98df698ef327561aa5d0654db89bfeb
             ;;
-          v0.4.4-pre:Linux:aarch64)
+          v0.5.0-pre:Linux:aarch64)
             host=aarch64-unknown-linux-gnu
-            fixtures_sha256=a8e33a477f2346f1220175298be7cb20aa1411256e037bdd6f8c31f47c608dc0
-            sha256=35265f9c03f29065b80ee735fcc8b9e9ed31ab9eb8533e183c04926e955f5c7a
+            fixtures_sha256=b8a618e41b13a20649001d40c1cd425841268b2a8fbbb9dcf080bf3bda27f62b
+            sha256=2ae95094b68cf6b49f292eca8a76e9d9413859792caec291935ce9b03362b679
             ;;
           *)
-            echo "No qualified Hirsel release $version for $(uname -s) $(uname -m); qualified: v0.4.4-pre on Linux x86-64 and ARM64." >&2
+            echo "No qualified Hirsel release $version for $(uname -s) $(uname -m); qualified: v0.5.0-pre on Linux x86-64 and ARM64." >&2
             exit 1
             ;;
         esac
