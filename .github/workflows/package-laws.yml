@@ -91,7 +91,7 @@ jobs:
             hirsel fetch "$package" --locked
             hirsel fmt --check "$package"
             hirsel check "$package" --frozen
-            hirsel audit "$package" --frozen
+            hirsel audit "$package" --locked
             echo "::endgroup::"
           done <<< "$PACKAGE_PATHS"
       - name: Run the repository's extra checks
