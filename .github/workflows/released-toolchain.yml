@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Install the published GitHub release
-        uses: hirsel-lang/.github/.github/actions/setup-hirsel-github@cd8dedeb673e0b65e3f1b9a8d8e44617a8ca5157
+        uses: hirsel-lang/.github/.github/actions/setup-hirsel-github@dbbb435b71ad12dcb89e0e11522a3d9dec8e3c3f
       - name: Add each package at the event commit
         env:
           PACKAGE_PATHS: ${{ inputs.package-paths }}
