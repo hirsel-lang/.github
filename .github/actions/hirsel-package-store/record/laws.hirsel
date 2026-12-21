@@ -1,0 +1,39 @@
+@test
+fn one_library_at_two_commits_and_a_subdirectory_has_three_independent_records(parent: Dir) waits {
+    let url = "https://github.com/hirsel-lang/http_wire"
+    let a = "6de0766f2c664a7b16edd832ff044c0f53087df3"
+    let b = "a47895ca9255d35e261bd9622222bbd547e11e19"
+    let pin = "4866cb19ee055dbef48caeab116a2e2008a2dc65f1133af7c2001c7c24f251e5"
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let d = result.unwrap(std.dir.create_temp(parent, mut name))
+    let shard = result.unwrap(std.dir.create_dir_all(d, "48"))
+    let leaf = string.slice(pin, 2, 64)
+    result.unwrap(std.file.write(shard, leaf, b"fixture"))
+    for (
+        rev,
+        dir,
+        expected,
+    ) in [
+        (clone(a), "", "449c7cb40616dbb6584371c5b1f8161873dc4bda1bce8bf6b9504a8c4c14b393"),
+        (clone(b), "", "d59c3807709399b86e19b454c894db5808c0cef00b786e7374d9be645449456e"),
+        (b, "pkg", "b5e92e598c438b7f5c8a3ad246d03450eb79fc671c1f384b845f2a1595750fa7"),
+    ] {
+        let key = result.unwrap(source_key(url, rev, dir))
+        let path = "git/\(expected)"
+        assert(admit(d, key, pin, "wrong") == Error("Git package root differs from the lock"))
+        let Error(NotFound) = host.stat(d, path) else {
+            fail("record already present")
+        }
+        result.unwrap(admit(d, key, pin, pin))
+        let mut data: Bytes = []
+        result.unwrap(std.file.read(d, mut data, path))
+        assert(data == result.unwrap(std.hex.decode_string(pin)))
+    }
+    result.unwrap(std.file.replace(shard, leaf, b"damaged"))
+    let next = result.unwrap(source_key(url, a, "pkg"))
+    assert(admit(d, next, pin, pin) == Error("damaged Git package head"))
+    let Error(NotFound) = host.stat(d, "git/\(next)") else {
+        fail("admitted a damaged entry")
+    }
+    result.unwrap(std.dir.remove_all(parent, name))
+}
