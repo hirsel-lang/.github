@@ -1,11 +1,13 @@
 name: Hirsel package store
 description: >-
   Build the package store that Direct reads locked published libraries from. Direct never
-  fetches over the network, so this downloads each locked registry release frame, and clones
-  each locked Git source at its pinned revision and packs it with Direct, refusing a root that
-  differs from the lock. hirsel vendor verifies each packed closure into the store, and Direct
-  checks every root again when it reads one. Run it after setup-hirsel-direct in the
-  repository checkout.
+  fetches over the network, so this first stores every library bundled in the installed seed's
+  toolchain packages (which carry the Via and Store rows a toolchain package reaches, such as
+  s3 and aws_sigv4 through store@1), then downloads each locked registry release frame it still
+  lacks, and clones each locked Git source at its pinned revision and packs it with Direct,
+  refusing a root that differs from the lock. hirsel vendor verifies each packed closure into
+  the store, and Direct checks every root again when it reads one. Run it after
+  setup-hirsel-direct in the repository checkout.
 inputs:
   package-store:
     description: >-
@@ -49,6 +51,48 @@ runs:
           mv "$entry.partial" "$entry"
         }
 
+        # Store every library in the seed's bundled toolchain closures. A closure is HIRSCLOS,
+        # version 1, the head's kind and digest, a ULEB128 entry count, then per entry its kind
+        # (6 library, 12 docs), digest, ULEB128 length and one zstd frame of the stored content.
+        # The head is the bare-named toolchain package itself, which no lock row names.
+        store_bundled() {
+          local seed frames frame root entry
+          seed=$(dirname "$(realpath -e "$(command -v hirsel)")")/core-packages
+          [[ -d "$seed" ]] || return 0
+          frames=$work/bundled
+          mkdir -p "$frames"
+          python3 -I - "$seed" "$frames" <<'PY'
+        import pathlib, sys
+        def uleb(b, i):
+            n = s = 0
+            while True:
+                x = b[i]; i += 1; n |= (x & 127) << s; s += 7
+                if x < 128:
+                    return n, i
+        for p in sorted(pathlib.Path(sys.argv[1]).glob("*.hpkg")):
+            b = p.read_bytes()
+            if b[:8] != b"HIRSCLOS" or b[8] != 1 or b[9] != 6:
+                sys.exit(f"{p.name}: not a version 1 library closure")
+            head, (count, i) = b[10:42], uleb(b, 42)
+            for _ in range(count):
+                kind, digest = b[i], b[i + 1:i + 33]
+                size, i = uleb(b, i + 33)
+                if kind == 6 and digest != head:
+                    pathlib.Path(sys.argv[2], digest.hex()).write_bytes(b[i:i + size])
+                i += size
+            if i != len(b):
+                sys.exit(f"{p.name}: trailing bytes at {i}")
+        PY
+          for frame in "$frames"/*; do
+            [[ -e "$frame" ]] || continue
+            root=${frame##*/} entry=$store/${root:0:2}/${root:2}
+            [[ ! -e "$entry" ]] || continue
+            mkdir -p "${entry%/*}"
+            zstd -dcq "$frame" > "$entry.partial"
+            mv "$entry.partial" "$entry"
+          done
+        }
+
         # Store every published library the workspace rooted at $1 locks.
         store_workspace() {
           local lock=$1/hirsel.lock rows row root origin url rev dir
@@ -60,7 +104,8 @@ runs:
             fetch_release "$root" "$origin"
             [[ " ${origins[*]} " == *" $origin "* ]] || origins+=("$origin")
           done
-          # A library reached through a registry release's bindings is a release of that origin.
+          # A library reached through a registry release's bindings that the seed does not bundle
+          # is a release of that origin.
           if ((${#origins[@]})); then
             while read -r root; do
               for origin in "${origins[@]}"; do fetch_release "$root" "$origin"; done
@@ -107,10 +152,14 @@ runs:
           : > "$seed/seed.hirsel"
           printf 'pkg_v1.Package(name: "local/store_seed", version: "0.0.0", min_hirsel: "0.5.0", charge: ChargeV1, sources: [("seed.hirsel", "seed")], dependencies: [("dep", Published(package: "%s", major: %s, root: "sha256:%s", locator: Archive("dep.hpkg"), authority: []))])\n' \
             "$id" "${BASH_REMATCH[2]}" "$root" > "$seed/hirsel.hdata"
-          (cd "$seed" && hirsel lock . --offline < /dev/null && hirsel vendor . --output store < /dev/null)
+          # The packed closure omits what it reaches through toolchain packages, so lock and vendor
+          # read those from the store; Direct takes both paths only below its working directory.
+          (cd "$RUNNER_TEMP" && hirsel lock "${seed#"$RUNNER_TEMP"/}" --offline --package-store "${store#"$RUNNER_TEMP"/}" < /dev/null \
+            && hirsel vendor "${seed#"$RUNNER_TEMP"/}" --output store --package-store "${store#"$RUNNER_TEMP"/}" < /dev/null)
           cp -R --update=none "$seed/store/." "$store/"
         }
 
+        store_bundled
         while IFS= read -r -d '' lock; do
           store_workspace "$(dirname "$lock")"
         done < <(git ls-files -z -- 'hirsel.lock' '*/hirsel.lock')
