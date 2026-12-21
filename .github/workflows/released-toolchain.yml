@@ -1,5 +1,9 @@
 name: Released toolchain
 
+# Consumer add check on Direct: no published release reads .hdata packages yet, so each
+# package is packed with the pinned bootstrap seed at the event commit and added to a new
+# consumer, which must then lock and check.
+
 on:
   workflow_call:
     inputs:
@@ -11,40 +15,73 @@ on:
         description: JSON object mapping package directories to comma-separated Hirsel grant names.
         type: string
         default: '{}'
+      package-store:
+        description: >-
+          Repository-relative package store holding the locked dependencies (from hirsel vendor).
+          Empty builds one from the registry releases and Git sources the repository's locks pin.
+        type: string
+        default: ''
+      seed:
+        description: Bootstrap seed release tag; empty selects the setup action's pinned seed.
+        type: string
+        default: ''
+      seed-sha256:
+        description: SHA-256 of the seed archive, required with seed.
+        type: string
+        default: ''
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   add:
-    name: Add with the released Hirsel
+    name: Add each package to a new consumer
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - name: Install the published GitHub release
-        uses: hirsel-lang/.github/.github/actions/setup-hirsel-github@dbbb435b71ad12dcb89e0e11522a3d9dec8e3c3f
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@0194e6b66579b4606bedfbccf932e576950f418d
+        with:
+          seed: ${{ inputs.seed }}
+          sha256: ${{ inputs.seed-sha256 }}
+      - id: store
+        uses: hirsel-lang/.github/.github/actions/hirsel-package-store@0194e6b66579b4606bedfbccf932e576950f418d
+        with:
+          package-store: ${{ inputs.package-store }}
       - name: Add each package at the event commit
         env:
           PACKAGE_PATHS: ${{ inputs.package-paths }}
           PACKAGE_ALLOW: ${{ inputs.package-allow }}
+          PACKAGE_STORE: ${{ steps.store.outputs.path }}
         run: |
-          hirsel --version | sed -n '1p'
+          set -euo pipefail
+          repo=$PWD
           result=0
-          while IFS= read -r package_path; do
-            source="github:$GITHUB_REPOSITORY"
-            if [[ "$package_path" != . ]]; then
-              source="$source/$package_path"
-            fi
-            source="$source@$GITHUB_SHA"
-            args=("$source")
-            allow=$(jq -r --arg path "$package_path" '.[$path] // empty' <<< "$PACKAGE_ALLOW")
-            if [[ -n "$allow" ]]; then
-              args+=(--allow "$allow")
-            fi
-
+          while IFS= read -r package; do
+            [[ -n "${package// }" ]] || continue
+            # Direct selects a package from its workspace root: the nearest directory with a lock.
+            workspace=$package
+            while [[ ! -f "$workspace/hirsel.lock" && "$workspace" != . ]]; do
+              workspace=$(dirname "$workspace")
+            done
+            member=$(realpath -m --relative-to="$workspace" "$package")
+            args=(package.hpkg --package-store "$PACKAGE_STORE")
+            allow=$(jq -r --arg path "$package" '.[$path] // empty' <<< "$PACKAGE_ALLOW")
+            [[ -z "$allow" ]] || args+=(--allow "$allow")
             scratch=$(mktemp -d "$RUNNER_TEMP/hirsel-consumer.XXXXXXXX")
-            printf 'Adding %s\n' "$source"
-            if ! (cd "$scratch" && hirsel new consumer && cd consumer && hirsel add "${args[@]}" </dev/null); then
+            echo "::group::$package at $GITHUB_SHA"
+            if ! (cd "$workspace" && hirsel pack "$member" --frozen --package-store "$PACKAGE_STORE" -o .hirsel-add.hpkg) \
+              || ! (cd "$scratch" && hirsel new consumer) \
+              || ! mv "$repo/$workspace/.hirsel-add.hpkg" "$scratch/consumer/package.hpkg" \
+              || ! (cd "$scratch/consumer" && hirsel add "${args[@]}" < /dev/null \
+                && hirsel lock . --package-store "$PACKAGE_STORE" \
+                && hirsel check . --frozen --package-store "$PACKAGE_STORE"); then
+              echo "::error::$package does not add to a new consumer"
               result=1
             fi
-            rm -rf "$scratch"
+            echo "::endgroup::"
+            rm -rf "$scratch" "$repo/$workspace/.hirsel-add.hpkg"
           done <<< "$PACKAGE_PATHS"
           exit "$result"
