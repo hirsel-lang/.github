@@ -7,7 +7,8 @@ description: >-
   lacks, and clones each locked Git source at its pinned revision and packs it with Direct,
   refusing a root that differs from the lock. hirsel vendor verifies each packed closure into
   the store. Each verified Git locator gets a commit record, including when two commits
-  pack to the same root. Direct checks every root again when it reads one. Run it after
+  pack to the same root and when a manifest binds by Git a root its lock reaches Via or in
+  the Store. Direct checks every root again when it reads one. Run it after
   setup-hirsel-direct in the repository checkout.
 inputs:
   package-store:
@@ -36,6 +37,7 @@ runs:
         mkdir -p "$store"
         work=$(mktemp -d "$RUNNER_TEMP/hirsel-deps.XXXXXXXX")
         root_field='root: "sha256:([0-9a-f]{64})",[[:space:]]*source: '
+        git_binding='root: "sha256:([0-9a-f]{64})",[[:space:]]*locator: Git\([[:space:]]*url: "([^"]*)",[[:space:]]*rev: "([0-9a-f]{40}([0-9a-f]{24})?)",[[:space:]]*reference: (None|Some\("[^"]*"\)),[[:space:]]*dir: (None|Some\("([^"]*)"\)),?[[:space:]]*\)'
 
         # Lock rows matching an extended regex, one per line, rewritten by a sed expression.
         lock_rows() {
@@ -118,6 +120,23 @@ runs:
           for row in "${rows[@]}"; do
             read -r root url rev dir <<< "$row"
             store_git "$root" "$url" "$rev" "$dir"
+          done
+          # A manifest can bind by Git a root its lock reaches Via or in the Store. Direct still
+          # wants that commit's record, so the source must pack to the root here too.
+          local member owner linked=" "
+          local -a members=()
+          while read -r root; do linked+="$root "; done < <(lock_rows "$lock" "${root_field}(Via|Store)\b" "s/^${root_field}.*$/\\1/")
+          mapfile -d '' -t members < <(cd "$1" && git ls-files -z -- hirsel.hdata '*/hirsel.hdata')
+          for member in "${members[@]}"; do
+            member=$1/$member
+            owner=$(dirname "$member")
+            while [[ ! -f "$owner/hirsel.lock" && "$owner" != "$1" ]]; do owner=$(dirname "$owner"); done
+            [[ "$owner" == "$1" ]] || continue
+            mapfile -t rows < <(lock_rows "$member" "$git_binding" "s/^$git_binding\$/\\1 \\2 \\3 \\7/")
+            for row in "${rows[@]}"; do
+              read -r root url rev dir <<< "$row"
+              [[ "$linked" != *" $root "* ]] || store_git "$root" "$url" "$rev" "$dir"
+            done
           done
         }
 
