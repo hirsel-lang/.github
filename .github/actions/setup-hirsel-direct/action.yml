@@ -1,0 +1,54 @@
+name: Set up Hirsel for Direct
+description: >-
+  Install a checksum-pinned Hirsel bootstrap seed, the self-hosted compiler that runs package laws
+  on the Direct engine. Linux x86-64 only.
+inputs:
+  seed:
+    description: Bootstrap seed release tag in hirsel-lang/hirsel; empty selects the pinned seed.
+    default: ""
+  sha256:
+    description: SHA-256 of the seed archive; required with seed, ignored without it.
+    default: ""
+outputs:
+  root:
+    description: Installed toolchain directory
+    value: ${{ steps.install.outputs.root }}
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      env:
+        SEED: ${{ inputs.seed }}
+        SEED_SHA256: ${{ inputs.sha256 }}
+      run: |
+        set -euo pipefail
+        if [[ -z "$SEED" ]]; then
+          seed=bootstrap-88431030
+          sha256=ddb44128d920f7250767b823623b471e7af9c950430be987f0ae98ddeea2b8f9
+        else
+          seed=$SEED
+          sha256=$SEED_SHA256
+          if [[ ! "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::seed $seed needs its archive SHA-256 in sha256" >&2
+            exit 1
+          fi
+        fi
+        if [[ "$(uname -s):$(uname -m)" != Linux:x86_64 ]]; then
+          echo "::error::no Direct bootstrap seed for $(uname -s) $(uname -m); seeds are Linux x86-64 only" >&2
+          exit 1
+        fi
+        archive=hirsel-seed-x86_64-unknown-linux-gnu.tar.gz
+        download=$(mktemp -d "$RUNNER_TEMP/hirsel-download.XXXXXXXX")
+        trap 'rm -rf "$download"' EXIT
+        curl --proto '=https' --tlsv1.2 --retry 2 --retry-all-errors -fsSL \
+          "https://github.com/hirsel-lang/hirsel/releases/download/$seed/$archive" \
+          -o "$download/$archive"
+        printf '%s  %s\n' "$sha256" "$download/$archive" | sha256sum --check --strict
+        root=$(mktemp -d "$RUNNER_TEMP/hirsel-direct.XXXXXXXX")
+        tar -xzf "$download/$archive" -C "$root"
+        test -x "$root/hirsel"
+        echo "seed $seed: $("$root/hirsel" --version | sed -n '2p')"
+        printf 'root=%s\n' "$root" >> "$GITHUB_OUTPUT"
+        printf '%s\n' "$root" >> "$GITHUB_PATH"
+        printf 'HIRSEL_MAX_JOBS=2\n' >> "$GITHUB_ENV"

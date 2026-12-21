@@ -1,0 +1,182 @@
+name: Hirsel laws gate
+description: >-
+  Run hirsel test argument lists on the Direct engine, offline, and pass only when every listed
+  instance executed fresh and passed: a refused, missing, shrunk, cached, skipped, not-run,
+  timed-out or empty run fails the gate.
+inputs:
+  tests:
+    description: One hirsel test argument list per line, a package directory first.
+    required: true
+  label:
+    description: Name of this run in the log and step summary.
+    default: laws
+  test-timeout:
+    description: Seconds that bound each test's execution.
+    default: "300"
+  package-store:
+    description: Repository-relative package store holding the locked dependencies; empty uses the default store.
+    default: ""
+  required:
+    description: Full test definitions (package@major/module/name), one per line, that must each execute and pass in this run.
+    default: ""
+  floors:
+    description: JSON object mapping a tests line, as written, to the fewest instances it must execute.
+    default: "{}"
+outputs:
+  executed:
+    description: Instances executed and passed across every line
+    value: ${{ steps.gate.outputs.executed }}
+runs:
+  using: composite
+  steps:
+    - id: gate
+      shell: bash
+      env:
+        TESTS: ${{ inputs.tests }}
+        LABEL: ${{ inputs.label }}
+        TEST_TIMEOUT: ${{ inputs.test-timeout }}
+        PACKAGE_STORE: ${{ inputs.package-store }}
+        REQUIRED: ${{ inputs.required }}
+        FLOORS: ${{ inputs.floors }}
+      run: |
+        set +e -uo pipefail
+        out=$(mktemp -d "$RUNNER_TEMP/laws.XXXXXXXX")
+        store=()
+        [[ -z "$PACKAGE_STORE" ]] || store=(--package-store "$PACKAGE_STORE")
+        index=0
+        : > "$out/lines"
+        while IFS= read -r line; do
+          [[ -n "${line// }" ]] || continue
+          index=$((index + 1))
+          read -r -a args <<< "$line"
+          scope=(--all)
+          for arg in "${args[@]}"; do
+            [[ "$arg" == --all || "$arg" == --affected ]] && scope=()
+          done
+          echo "::group::hirsel test $line (direct)"
+          hirsel test "${args[@]}" "${scope[@]}" --frozen "${store[@]}" --list --json \
+            > "$out/$index.list.json"
+          list_status=$?
+          hirsel test "${args[@]}" "${scope[@]}" --frozen "${store[@]}" --rerun --backend direct \
+            --test-timeout "$TEST_TIMEOUT" -j 2 --json > "$out/$index.run.json"
+          run_status=$?
+          printf '%s\t%s\t%s\n' "$list_status" "$run_status" "$line" >> "$out/lines"
+          echo "::endgroup::"
+        done <<< "$TESTS"
+        python3 -I - "$out" <<'PY'
+        import json
+        import os
+        import sys
+
+        out = sys.argv[1]
+        label = os.environ["LABEL"]
+        required = [r.strip() for r in os.environ["REQUIRED"].splitlines() if r.strip()]
+        errors = []
+        try:
+            floors = json.loads(os.environ["FLOORS"] or "{}")
+            if not isinstance(floors, dict) or not all(isinstance(v, int) and v >= 0 for v in floors.values()):
+                raise ValueError("floors must map lines to non-negative integers")
+        except ValueError as error:
+            floors = {}
+            errors.append(f"floors: {error}")
+
+        def load(path):
+            try:
+                with open(path) as f:
+                    return json.load(f)
+            except (OSError, ValueError) as error:
+                return {"unreadable": str(error)}
+
+        def refusal(doc):
+            return json.dumps({k: doc.get(k) for k in ("exit", "outcome", "error", "diagnostics", "unreadable") if k in doc}, indent=2)
+
+        with open(os.path.join(out, "lines")) as f:
+            rows = [r.rstrip("\n").split("\t", 2) for r in f if r.strip()]
+        if not rows:
+            errors.append(f"{label}: no tests lines")
+        passed_definitions = set()
+        seen_lines = set()
+        summary = [f"### {label} (direct)", "", "| tests | listed | executed | verdict |", "|---|---:|---:|---|"]
+        total = 0
+        for index, (list_status, run_status, line) in enumerate(rows, 1):
+            line = line.strip()
+            seen_lines.add(line)
+            problems = []
+            listed_doc = load(os.path.join(out, f"{index}.list.json"))
+            ran_doc = load(os.path.join(out, f"{index}.run.json"))
+            listed = listed_doc.get("result") or {}
+            ran = ran_doc.get("result") or {}
+            if "tests" not in listed:
+                problems.append("the test list was refused\n" + refusal(listed_doc))
+            if "tests" not in ran:
+                problems.append("the law run was refused\n" + refusal(ran_doc))
+            if listed.get("complete") is False or listed.get("uncovered"):
+                problems.append(f"the listing is incomplete: {json.dumps(listed.get('uncovered'))}")
+            expected = [(t["definition"], t.get("seed")) for t in listed.get("tests", [])]
+            if len(set(expected)) != len(expected):
+                problems.append("the listing names an instance twice")
+            results = {}
+            for test in ran.get("tests", []):
+                results.setdefault((test.get("definition"), test.get("seed")), []).append(test)
+            executed = 0
+            for k in expected:
+                name = k[0] if k[1] is None else f"{k[0]} seed {k[1]}"
+                runs = results.pop(k, [])
+                if len(runs) != 1:
+                    problems.append(f"{name}: {len(runs)} results")
+                    continue
+                test = runs[0]
+                if test.get("engine") != "direct":
+                    problems.append(f"{name}: ran on {test.get('engine')}, not direct")
+                    continue
+                if test.get("source") != "executed":
+                    problems.append(f"{name}: {test.get('source')}, not executed")
+                    continue
+                if test.get("passed") is not True or test.get("timed_out"):
+                    failure = test.get("failure") or {}
+                    detail = failure.get("detail") or ("timed out" if test.get("timed_out") else f"exit {test.get('status')}")
+                    problems.append(f"{name}: {failure.get('kind', 'failed')} {detail} at {failure.get('site', '?')}")
+                    if test.get("repro"):
+                        problems.append(f"  repro: {test['repro']}")
+                    if test.get("stdout"):
+                        problems.append("  stdout: " + test["stdout"].rstrip().replace("\n", "\n          "))
+                    continue
+                executed += 1
+                passed_definitions.add(k[0])
+            for k in results:
+                problems.append(f"{k[0]}: ran but was not listed")
+            s = ran.get("summary") or {}
+            if ran and (s.get("passed") != len(expected) or any(s.get(f) for f in ("failed", "timed_out", "cached", "not_run"))):
+                problems.append(f"summary {json.dumps(s)} does not show {len(expected)} fresh passes")
+            if not expected:
+                problems.append("lists no tests")
+            floor = floors.get(line)
+            if floor is not None and executed < floor:
+                problems.append(f"shrunk: {executed} executed, below the floor of {floor}")
+            if list_status != "0" or run_status != "0":
+                problems.append(f"exit {list_status} listing, {run_status} running")
+            total += executed
+            print(f"{line} (direct): {executed} executed of {len(expected)} listed")
+            print(f"summary: {json.dumps(s)}")
+            for problem in problems:
+                print(problem)
+            verdict = "pass" if not problems else "FAIL"
+            summary.append(f"| `{line}` | {len(expected)} | {executed} | {verdict} |")
+            if problems:
+                errors.append(f"`{line}`: {executed} executed of {len(expected)} listed")
+        for line in floors:
+            if line.strip() not in seen_lines:
+                errors.append(f"floor for `{line}` matches no tests line")
+        for definition in required:
+            if definition not in passed_definitions:
+                errors.append(f"required law {definition} did not execute and pass")
+        summary.append("")
+        summary.append(f"{total} executed and passed; {len(required)} required laws; {len(errors)} errors")
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write("\n".join(summary) + "\n")
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"executed={total}\n")
+        for error in errors:
+            print(f"::error::{label}: {error}")
+        sys.exit(1 if errors else 0)
+        PY
