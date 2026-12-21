@@ -242,7 +242,7 @@ jobs:
           SETUP: ${{ inputs.setup }}
         run: bash -euo pipefail -c "$SETUP"
       - name: Run the laws and require every listed instance to execute fresh and pass
-        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@0194e6b66579b4606bedfbccf932e576950f418d
+        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@772dfcdd213b9e8a0f3c84744c5ba9f7b5e0daf5
         with:
           tests: ${{ inputs.tests != '' && inputs.tests || inputs.paths }}
           label: laws
@@ -277,7 +277,7 @@ jobs:
           SETUP: ${{ inputs.setup }}
         run: bash -euo pipefail -c "$SETUP"
       - name: Run the corpus and require every listed instance to execute fresh and pass
-        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@0194e6b66579b4606bedfbccf932e576950f418d
+        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@772dfcdd213b9e8a0f3c84744c5ba9f7b5e0daf5
         with:
           tests: ${{ inputs.corpus }}
           label: corpus
