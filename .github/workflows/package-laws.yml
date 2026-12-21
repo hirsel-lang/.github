@@ -1,21 +1,76 @@
 name: Package laws
 
 # The one laws workflow for hirsel-lang package repos. A caller owns its triggers
-# (push to main, pull_request and a staggered nightly) and its concurrency group;
-# this workflow checks each package once and runs every law suite on each backend
-# and architecture, requiring each listed test instance to execute and pass.
+# (push and pull_request on main and hirsel-0.6, and a staggered nightly schedule) and
+# its concurrency group. This workflow checks each package once, offline, and runs every
+# law suite on the Direct engine with a pinned bootstrap seed. Each listed test instance
+# must execute fresh and pass. A refused, missing, shrunk, cached, unlisted, timed-out or
+# empty run fails the gate. On a schedule or a manual dispatch it also runs the caller's
+# long corpus lines under the same gate.
 
 on:
   workflow_call:
     inputs:
       paths:
-        description: Package directories to fetch, format-check, check and audit, one per line.
+        description: Package directories to format-check, check and audit offline, one per line.
         type: string
         default: '.'
       tests:
         description: >-
           One hirsel test argument list per line: a package directory and any flags it needs,
           such as grants. Empty means one line per entry in paths.
+        type: string
+        default: ''
+      package-store:
+        description: >-
+          Repository-relative package store holding the locked dependencies (from hirsel vendor),
+          used by every check and law run. Empty uses the runner's default store.
+        type: string
+        default: ''
+      required:
+        description: >-
+          Full test definitions (package@major/module/name), one per line, that must each
+          execute and pass in the law run.
+        type: string
+        default: ''
+      floors:
+        description: >-
+          JSON object mapping a tests line, exactly as written, to the fewest instances it
+          must execute. A suite that shrinks below its floor fails.
+        type: string
+        default: '{}'
+      corpus:
+        description: >-
+          One hirsel test argument list per line for the long upstream corpus. It runs on a
+          schedule or manual dispatch, or on every event with run-corpus. Empty skips it.
+        type: string
+        default: ''
+      corpus-required:
+        description: Full test definitions, one per line, that must each execute and pass in the corpus run.
+        type: string
+        default: ''
+      corpus-floors:
+        description: JSON object mapping a corpus line, exactly as written, to the fewest instances it must execute.
+        type: string
+        default: '{}'
+      corpus-timeout:
+        description: Seconds that bound each corpus test's execution.
+        type: number
+        default: 3600
+      corpus-runs-on:
+        description: JSON runner label or label array for the corpus job, for a self-hosted runner.
+        type: string
+        default: '"ubuntu-24.04"'
+      run-corpus:
+        description: Run the corpus on every event, not only on a schedule or manual dispatch.
+        type: boolean
+        default: false
+      seed:
+        description: Bootstrap seed release tag; empty selects the setup action's pinned seed.
+        type: string
+        default: ''
+      seed-sha256:
+        description: SHA-256 of the seed archive, required with seed.
         type: string
         default: ''
       allow:
@@ -25,23 +80,23 @@ on:
       add-paths:
         description: >-
           Package directories a consumer adds from the released toolchain, one per line.
-          Empty skips the add job, for repositories that publish no library.
+          Empty skips the add job.
         type: string
-        default: '.'
+        default: ''
       backends:
-        description: JSON array of native backends each suite runs on.
+        description: JSON array of engines. Direct is the only engine; cranelift and llvm are retired.
         type: string
-        default: '["cranelift","llvm"]'
+        default: '["direct"]'
       arches:
-        description: JSON array of Linux architectures, from x86_64 and aarch64.
+        description: JSON array of Linux architectures. Direct seeds exist for x86_64 only.
         type: string
         default: '["x86_64"]'
       version:
-        description: Qualified Hirsel release; empty selects the setup action's default.
+        description: Retired. Released toolchains run cranelift and llvm only; select a seed instead.
         type: string
         default: ''
       fixtures:
-        description: Install the release fixture runner as HIRSEL_FIXTURES.
+        description: Retired. Bootstrap seeds carry no release fixture runner.
         type: boolean
         default: false
       checks:
@@ -49,7 +104,7 @@ on:
         type: string
         default: ''
       setup:
-        description: Bash run before the laws in each law job, for services and reference tools.
+        description: Bash run before the laws in each law job and the corpus job, for services and reference tools.
         type: string
         default: ''
       test-timeout:
@@ -61,7 +116,46 @@ permissions:
   contents: read
 
 jobs:
+  validate:
+    name: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Refuse retired engines, architectures and toolchains
+        env:
+          BACKENDS: ${{ inputs.backends }}
+          ARCHES: ${{ inputs.arches }}
+          VERSION: ${{ inputs.version }}
+          FIXTURES: ${{ inputs.fixtures }}
+          SEED: ${{ inputs.seed }}
+          SEED_SHA256: ${{ inputs.seed-sha256 }}
+        run: |
+          set -euo pipefail
+          status=0
+          if ! jq -e 'type == "array" and length > 0 and all(. == "direct")' <<< "$BACKENDS" > /dev/null; then
+            echo "::error::backends $BACKENDS: Direct is the only engine; cranelift and llvm are retired"
+            status=1
+          fi
+          if ! jq -e 'type == "array" and length > 0 and all(. == "x86_64")' <<< "$ARCHES" > /dev/null; then
+            echo "::error::arches $ARCHES: Direct bootstrap seeds exist for x86_64 only"
+            status=1
+          fi
+          if [[ -n "$VERSION" ]]; then
+            echo "::error::version $VERSION: released toolchains run cranelift and llvm only; pass seed and seed-sha256"
+            status=1
+          fi
+          if [[ "$FIXTURES" == true ]]; then
+            echo "::error::fixtures: bootstrap seeds carry no release fixture runner"
+            status=1
+          fi
+          if [[ -n "$SEED" && ! "$SEED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::seed $SEED needs its archive SHA-256 in seed-sha256"
+            status=1
+          fi
+          exit "$status"
+
   add:
+    needs: validate
     if: inputs.add-paths != ''
     uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@d20aae69c016faa21b5bd94a9ad66d2dd4a9883b
     with:
@@ -70,28 +164,31 @@ jobs:
 
   check:
     name: check
+    needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-github@d20aae69c016faa21b5bd94a9ad66d2dd4a9883b
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@a64703b894fa2256282d081223bb9d1bc986735d
         with:
-          version: ${{ inputs.version }}
-          fixtures: ${{ inputs.fixtures }}
-      - name: Fetch, format-check, check and audit each package
+          seed: ${{ inputs.seed }}
+          sha256: ${{ inputs.seed-sha256 }}
+      - name: Format-check, check and audit each package offline
         env:
           PACKAGE_PATHS: ${{ inputs.paths }}
+          PACKAGE_STORE: ${{ inputs.package-store }}
         run: |
           set -euo pipefail
+          store=()
+          [[ -z "$PACKAGE_STORE" ]] || store=(--package-store "$PACKAGE_STORE")
           while IFS= read -r package; do
-            [[ -n "$package" ]] || continue
+            [[ -n "${package// }" ]] || continue
             echo "::group::$package"
-            hirsel fetch "$package" --locked
             hirsel fmt --check "$package"
-            hirsel check "$package" --frozen
-            hirsel audit "$package" --locked
+            hirsel check "$package" --frozen "${store[@]}"
+            hirsel audit "$package" --frozen "${store[@]}"
             echo "::endgroup::"
           done <<< "$PACKAGE_PATHS"
       - name: Run the repository's extra checks
@@ -102,129 +199,64 @@ jobs:
 
   laws:
     name: laws (${{ matrix.arch }}, ${{ matrix.backend }})
+    needs: validate
     strategy:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(inputs.arches) }}
         backend: ${{ fromJSON(inputs.backends) }}
-    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-github@d20aae69c016faa21b5bd94a9ad66d2dd4a9883b
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@a64703b894fa2256282d081223bb9d1bc986735d
         with:
-          version: ${{ inputs.version }}
-          fixtures: ${{ inputs.fixtures }}
+          seed: ${{ inputs.seed }}
+          sha256: ${{ inputs.seed-sha256 }}
       - name: Set up services and reference tools
         if: inputs.setup != ''
         env:
           SETUP: ${{ inputs.setup }}
         run: bash -euo pipefail -c "$SETUP"
-      - name: Run the laws and require every listed instance to execute
+      - name: Run the laws and require every listed instance to execute fresh and pass
+        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@a64703b894fa2256282d081223bb9d1bc986735d
+        with:
+          tests: ${{ inputs.tests != '' && inputs.tests || inputs.paths }}
+          label: laws
+          test-timeout: ${{ inputs.test-timeout }}
+          package-store: ${{ inputs.package-store }}
+          required: ${{ inputs.required }}
+          floors: ${{ inputs.floors }}
+
+  corpus:
+    name: corpus (direct)
+    needs: validate
+    if: >-
+      inputs.corpus != '' && (inputs.run-corpus || github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch')
+    runs-on: ${{ fromJSON(inputs.corpus-runs-on) }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@a64703b894fa2256282d081223bb9d1bc986735d
+        with:
+          seed: ${{ inputs.seed }}
+          sha256: ${{ inputs.seed-sha256 }}
+      - name: Set up services and reference tools
+        if: inputs.setup != ''
         env:
-          PACKAGE_PATHS: ${{ inputs.paths }}
-          TESTS: ${{ inputs.tests }}
-          BACKEND: ${{ matrix.backend }}
-          TEST_TIMEOUT: ${{ inputs.test-timeout }}
-        run: |
-          set +e -uo pipefail
-          lines=${TESTS:-$PACKAGE_PATHS}
-          out="$RUNNER_TEMP/laws"
-          mkdir -p "$out"
-          status=0
-          index=0
-          while IFS= read -r line; do
-            [[ -n "${line// }" ]] || continue
-            index=$((index + 1))
-            read -r -a args <<< "$line"
-            echo "::group::hirsel test $line ($BACKEND)"
-            if ! hirsel fetch "${args[0]}" --locked; then
-              status=1
-              echo "::endgroup::"
-              continue
-            fi
-            hirsel test "${args[@]}" --locked --list --json > "$out/$index.list.json"
-            list_status=$?
-            hirsel test "${args[@]}" --locked --rerun --backend "$BACKEND" \
-              --test-timeout "$TEST_TIMEOUT" -j 2 --json > "$out/$index.run.json"
-            run_status=$?
-            python3 -I - "$out/$index.list.json" "$list_status" "$out/$index.run.json" "$run_status" \
-              "$BACKEND" "$line" <<'PY' || status=1
-          import json
-          import sys
-
-          list_path, list_status, run_path, run_status, backend, line = sys.argv[1:]
-
-          def load(path):
-              try:
-                  with open(path) as f:
-                      return json.load(f)
-              except (OSError, ValueError) as error:
-                  return {"unreadable": str(error)}
-
-          def refused(doc, what):
-              print(f"::error::{what} for `{line}` was refused")
-              print(json.dumps({k: doc.get(k) for k in ("exit", "outcome", "error", "diagnostics", "unreadable") if k in doc}, indent=2))
-
-          listed_doc = load(list_path)
-          ran_doc = load(run_path)
-          listed = listed_doc.get("result") or {}
-          ran = ran_doc.get("result") or {}
-          if "tests" not in listed:
-              refused(listed_doc, "the test list")
-              sys.exit(1)
-          if "tests" not in ran:
-              refused(ran_doc, "the law run")
-              sys.exit(1)
-
-          def key(test):
-              return (test["definition"], test.get("seed"))
-
-          expected = [key(t) for t in listed["tests"]]
-          results = {}
-          for test in ran["tests"]:
-              if test.get("engine") == backend:
-                  results.setdefault(key(test), []).append(test)
-
-          executed = 0
-          problems = []
-          for k in expected:
-              name = k[0] if k[1] is None else f"{k[0]} seed {k[1]}"
-              runs = results.pop(k, [])
-              if len(runs) != 1:
-                  problems.append(f"{name}: {len(runs)} {backend} results")
-                  continue
-              test = runs[0]
-              if test.get("source") != "executed":
-                  problems.append(f"{name}: {test.get('source')}, not executed")
-                  continue
-              if not test.get("passed"):
-                  failure = test.get("failure") or {}
-                  detail = failure.get("detail") or ("timed out" if test.get("timed_out") else f"exit {test.get('status')}")
-                  problems.append(f"{name}: {failure.get('kind', 'failed')} {detail} at {failure.get('site', '?')}")
-                  if test.get("repro"):
-                      problems.append(f"  repro: {test['repro']}")
-                  if test.get("stdout"):
-                      problems.append("  stdout: " + test["stdout"].rstrip().replace("\n", "\n          "))
-                  continue
-              executed += 1
-          for k, runs in results.items():
-              problems.append(f"{k[0]}: ran on {backend} but was not listed")
-
-          print(f"{line} ({backend}): {executed} executed of {len(expected)} expected")
-          print(f"summary: {json.dumps(ran.get('summary'))}")
-          for problem in problems:
-              print(problem)
-          ok = (expected and executed == len(expected) and not problems
-                and list_status == "0" and run_status == "0")
-          if not expected:
-              print(f"::error::`{line}` lists no tests")
-          elif not ok:
-              print(f"::error::`{line}` ({backend}): {executed} executed of {len(expected)} expected")
-          sys.exit(0 if ok else 1)
-          PY
-            echo "::endgroup::"
-          done <<< "$lines"
-          exit "$status"
+          SETUP: ${{ inputs.setup }}
+        run: bash -euo pipefail -c "$SETUP"
+      - name: Run the corpus and require every listed instance to execute fresh and pass
+        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@a64703b894fa2256282d081223bb9d1bc986735d
+        with:
+          tests: ${{ inputs.corpus }}
+          label: corpus
+          test-timeout: ${{ inputs.corpus-timeout }}
+          package-store: ${{ inputs.package-store }}
+          required: ${{ inputs.corpus-required }}
+          floors: ${{ inputs.corpus-floors }}
