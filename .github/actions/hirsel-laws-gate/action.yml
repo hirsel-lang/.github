@@ -16,7 +16,7 @@ inputs:
     description: Seconds that bound each test's execution.
     default: "300"
   package-store:
-    description: Repository-relative package store holding the locked dependencies; empty uses the default store.
+    description: Package store holding the locked dependencies, absolute or repository-relative; empty uses the default store.
     default: ""
   required:
     description: Full test definitions (package@major/module/name), one per line, that must each execute and pass in this run.
