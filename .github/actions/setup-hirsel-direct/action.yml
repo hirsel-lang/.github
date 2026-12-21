@@ -24,9 +24,9 @@ runs:
       run: |
         set -euo pipefail
         if [[ -z "$SEED" ]]; then
-          seed=bootstrap-a428c2c6
-          sha256=511732042894753e2d20d2d718d8f5b27f7c7426e7d449cf3bae43d6216f5658
-          executable=51d8d0f2608299c24ae93fa7b7dc729a9fe0c442d88dd8bb1175531ed0cc4b42
+          seed=bootstrap-1e2b59fb
+          sha256=d14008dc2abaaf45be82f7cba4f94bf0b930e21ab9ec5b4b3d61f9ae586bc6a7
+          executable=c33654a5a12b385a24ad6f9f424b0b488ad397479c12f6f0aa1a96cc6b6fea4b
         else
           executable=
           seed=$SEED
