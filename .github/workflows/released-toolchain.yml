@@ -47,7 +47,7 @@ jobs:
           seed: ${{ inputs.seed }}
           sha256: ${{ inputs.seed-sha256 }}
       - id: store
-        uses: hirsel-lang/.github/.github/actions/hirsel-package-store@0194e6b66579b4606bedfbccf932e576950f418d
+        uses: hirsel-lang/.github/.github/actions/hirsel-package-store@2e235d328456476075571ec03b54629b72d1bd76
         with:
           package-store: ${{ inputs.package-store }}
       - name: Add each package at the event commit
