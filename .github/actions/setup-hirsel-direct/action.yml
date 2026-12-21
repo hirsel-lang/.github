@@ -24,9 +24,11 @@ runs:
       run: |
         set -euo pipefail
         if [[ -z "$SEED" ]]; then
-          seed=bootstrap-88431030
-          sha256=ddb44128d920f7250767b823623b471e7af9c950430be987f0ae98ddeea2b8f9
+          seed=bootstrap-a428c2c6
+          sha256=511732042894753e2d20d2d718d8f5b27f7c7426e7d449cf3bae43d6216f5658
+          executable=51d8d0f2608299c24ae93fa7b7dc729a9fe0c442d88dd8bb1175531ed0cc4b42
         else
+          executable=
           seed=$SEED
           sha256=$SEED_SHA256
           if [[ ! "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
@@ -48,6 +50,9 @@ runs:
         root=$(mktemp -d "$RUNNER_TEMP/hirsel-direct.XXXXXXXX")
         tar -xzf "$download/$archive" -C "$root"
         test -x "$root/hirsel"
+        if [[ -n "$executable" ]]; then
+          printf '%s  %s\n' "$executable" "$root/hirsel" | sha256sum --check --strict
+        fi
         echo "seed $seed: $("$root/hirsel" --version | sed -n '2p')"
         printf 'root=%s\n' "$root" >> "$GITHUB_OUTPUT"
         printf '%s\n' "$root" >> "$GITHUB_PATH"

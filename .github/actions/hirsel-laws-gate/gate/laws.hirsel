@@ -1,0 +1,376 @@
+// Laws over the gate verdict. Each case's expected count and first problem is read off its
+// reports by hand: three listed instances (a, b seed 1, b seed 2), then a run that differs
+// from the clean one in exactly the way the case names.
+
+const LISTED: String =
+    "{\"result\":{\"complete\":true,\"uncovered\":[],\"tests\":[{\"definition\":\"p@1/m/a\"},{\"definition\":\"p@1/m/b\",\"seed\":1},{\"definition\":\"p@1/m/b\",\"seed\":2}]}}"
+
+const A: String =
+    "{\"definition\":\"p@1/m/a\",\"passed\":true,\"source\":\"executed\",\"engine\":\"direct\",\"timed_out\":false}"
+
+const B1: String =
+    "{\"definition\":\"p@1/m/b\",\"seed\":1,\"passed\":true,\"source\":\"executed\",\"engine\":\"direct\",\"timed_out\":false}"
+
+const B2: String =
+    "{\"definition\":\"p@1/m/b\",\"seed\":2,\"passed\":true,\"source\":\"executed\",\"engine\":\"direct\",\"timed_out\":false}"
+
+const REFUSED: String =
+    "{\"definition\":\"refusals/bad.hirsel\",\"passed\":true,\"refusal\":true,\"source\":\"checked\",\"failures\":[]}"
+
+fn ran(rows: List[String], passed: u64, failed: u64, cached: u64) -> String {
+    let mut body = string.new()
+    string.join(mut body, rows, ",")
+    "{\"result\":{\"tests\":[\(body)],\"summary\":{\"passed\":\(passed),\"failed\":\(failed),\"timed_out\":0,\"cached\":\(cached),\"not_run\":0}}}"
+}
+
+type Case {
+    name: String,
+    listed: String,
+    ran: String,
+    executed: u64,
+    refusals: u64,
+    first: String
+}
+
+fn case(
+    name: String,
+    listed: String,
+    ran: String,
+    executed: u64,
+    refusals: u64,
+    first: String,
+) -> Case {
+    Case(
+        name: clone(name),
+        listed: clone(listed),
+        ran: clone(ran),
+        executed: executed,
+        refusals: refusals,
+        first: clone(first),
+    )
+}
+
+fn corpus() -> List[Case] {
+    let mut c: List[Case] = list.new()
+    list.push(mut c, case("clean", LISTED, ran([A, B1, B2], 3, 0, 0), 3, 0, ""))
+    list.push(
+        mut c,
+        case("checked refusal beside laws", LISTED, ran([A, REFUSED, B1, B2], 4, 0, 0), 3, 1, ""),
+    )
+    list.push(
+        mut c,
+        case(
+            "summary omits the refusal",
+            LISTED,
+            ran([A, B1, B2, REFUSED], 3, 0, 0),
+            3,
+            1,
+            "summary passed is 3, not 4",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "refusal at the wrong place",
+            LISTED,
+            ran(
+                [
+                    A,
+                    B1,
+                    B2,
+                    "{\"definition\":\"refusals/bad.hirsel\",\"passed\":false,\"refusal\":true,\"source\":\"checked\",\"failures\":[\"expected LANG-11 at 3:5\"]}",
+                ],
+                3,
+                1,
+                0,
+            ),
+            3,
+            0,
+            "refusals/bad.hirsel: refusal case did not refuse as expected",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "refusal passed with failures",
+            LISTED,
+            ran(
+                [
+                    A,
+                    B1,
+                    B2,
+                    "{\"definition\":\"refusals/bad.hirsel\",\"passed\":true,\"refusal\":true,\"source\":\"checked\",\"failures\":[\"also refused LANG-4 at 7:1\"]}",
+                ],
+                4,
+                0,
+                0,
+            ),
+            3,
+            0,
+            "refusals/bad.hirsel: refusal case did not refuse as expected",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "refusal not checked",
+            LISTED,
+            ran(
+                [
+                    A,
+                    B1,
+                    B2,
+                    "{\"definition\":\"refusals/bad.hirsel\",\"passed\":true,\"refusal\":true,\"source\":\"cached\",\"failures\":[]}",
+                ],
+                4,
+                0,
+                0,
+            ),
+            3,
+            0,
+            "refusals/bad.hirsel: refusal case cached, not checked",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "refusal twice",
+            LISTED,
+            ran([A, B1, B2, REFUSED, REFUSED], 5, 0, 0),
+            3,
+            1,
+            "refusals/bad.hirsel: refusal case reported twice",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "cached seed",
+            LISTED,
+            ran(
+                [
+                    A,
+                    B1,
+                    "{\"definition\":\"p@1/m/b\",\"seed\":2,\"passed\":true,\"source\":\"cached\",\"engine\":\"direct\"}",
+                ],
+                3,
+                0,
+                1,
+            ),
+            2,
+            0,
+            "p@1/m/b seed 2: cached, not executed",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "other engine",
+            LISTED,
+            ran(
+                [
+                    "{\"definition\":\"p@1/m/a\",\"passed\":true,\"source\":\"executed\",\"engine\":\"interp\"}",
+                    B1,
+                    B2,
+                ],
+                3,
+                0,
+                0,
+            ),
+            2,
+            0,
+            "p@1/m/a: ran on interp, not direct",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "timed out",
+            LISTED,
+            ran(
+                [
+                    A,
+                    B1,
+                    "{\"definition\":\"p@1/m/b\",\"seed\":2,\"passed\":false,\"source\":\"executed\",\"engine\":\"direct\",\"timed_out\":true}",
+                ],
+                2,
+                0,
+                0,
+            ),
+            2,
+            0,
+            "p@1/m/b seed 2: failed timed out at ?",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "failure detail",
+            LISTED,
+            ran(
+                [
+                    A,
+                    B1,
+                    "{\"definition\":\"p@1/m/b\",\"seed\":2,\"passed\":false,\"source\":\"executed\",\"engine\":\"direct\",\"failure\":{\"kind\":\"assert\",\"detail\":\"x != 3\",\"site\":\"m.hirsel:9\"}}",
+                ],
+                2,
+                1,
+                0,
+            ),
+            2,
+            0,
+            "p@1/m/b seed 2: assert x != 3 at m.hirsel:9",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "unlisted row",
+            LISTED,
+            ran(
+                [
+                    A,
+                    B1,
+                    B2,
+                    "{\"definition\":\"p@1/m/c\",\"passed\":true,\"source\":\"executed\",\"engine\":\"direct\"}",
+                ],
+                4,
+                0,
+                0,
+            ),
+            3,
+            0,
+            "p@1/m/c: ran but was not listed",
+        ),
+    )
+    list.push(
+        mut c,
+        case("dropped seed", LISTED, ran([A, B1], 2, 0, 0), 2, 0, "p@1/m/b seed 2: 0 results"),
+    )
+    list.push(
+        mut c,
+        case("doubled row", LISTED, ran([A, A, B1, B2], 4, 0, 0), 2, 0, "p@1/m/a: 2 results"),
+    )
+    list.push(
+        mut c,
+        case(
+            "refused listing",
+            "{\"error\":{\"code\":\"LOCK-3\",\"message\":\"stale lock\"}}",
+            ran([A], 1, 0, 0),
+            0,
+            0,
+            "the test list was refused: LOCK-3: stale lock",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "refused run",
+            LISTED,
+            "{\"error\":{\"code\":\"PKG-7\",\"message\":\"unsupported locator\"}}",
+            0,
+            0,
+            "the law run was refused: PKG-7: unsupported locator",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "empty listing",
+            "{\"result\":{\"complete\":true,\"uncovered\":[],\"tests\":[]}}",
+            ran([], 0, 0, 0),
+            0,
+            0,
+            "lists no tests",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "incomplete listing",
+            "{\"result\":{\"complete\":false,\"uncovered\":[\"m.hirsel\"],\"tests\":[{\"definition\":\"p@1/m/a\"}]}}",
+            ran([A], 1, 0, 0),
+            1,
+            0,
+            "the listing is incomplete",
+        ),
+    )
+    list.push(
+        mut c,
+        case(
+            "duplicate listing",
+            "{\"result\":{\"tests\":[{\"definition\":\"p@1/m/a\"},{\"definition\":\"p@1/m/a\"}]}}",
+            ran([A], 1, 0, 0),
+            1,
+            0,
+            "the listing names p@1/m/a twice",
+        ),
+    )
+    take c
+}
+
+/// Each malformed run fails with its own first problem and only the clean runs pass; a
+/// checked refusal case counts toward `summary.passed` but never toward `executed`.
+@test
+fn every_case_gets_its_hand_derived_verdict() -> Result[(), String] {
+    for k in corpus() {
+        let j = judge(k.listed, k.ran)
+        let first = if list.len(j.problems) == 0 {
+            ""
+        } else {
+            clone(j.problems[0])
+        }
+        if j.executed != k.executed || j.refusals != k.refusals || first != k.first {
+            return Error(
+                "\(k.name): executed \(j.executed) refusals \(j.refusals) first `\(first)`",
+            )
+        }
+    }
+    Ok(())
+}
+
+/// Floors key on the trimmed line and accept only non-negative integers.
+@test
+fn floors_parse_trimmed_lines_and_refuse_bad_counts() -> Result[(), String] {
+    let fs = floors("{\" . --filter x \": 3}")?
+    if list.len(fs) != 1 || fs[0].line != ". --filter x" || fs[0].count != 3 {
+        return Error("floor not read")
+    }
+    if let Ok(_) = floors("{\".\": -1}") {
+        return Error("negative floor accepted")
+    }
+    if let Ok(_) = floors("[3]") {
+        return Error("non-object floors accepted")
+    }
+    Ok(())
+}
+
+/// Blanks separate words; quotes and backslashes join a spaced argument into one word, as
+/// `shlex.split` would, so a grant such as `Cred:credential=sealed:reservation kdf` reaches
+/// hirsel whole.
+@test
+fn tests_lines_split_like_a_shell_without_expansion() -> Result[(), String] {
+    let got = words(
+        " s3  --grant 'Exec=fixtures/reference.hdata oracle' --grant 'Cred:$HOME kdf'\t--filter \"a \\\"b\\\" $x\" c\\ d '' ",
+    )?
+    let want: List[
+        String,
+    ] = [
+        "s3",
+        "--grant",
+        "Exec=fixtures/reference.hdata oracle",
+        "--grant",
+        "Cred:$HOME kdf",
+        "--filter",
+        "a \"b\" $x",
+        "c d",
+        "",
+    ]
+    if got != want {
+        return Error("words: \(list.len(got))")
+    }
+    if let Ok(_) = words(". --grant 'open") {
+        return Error("unterminated quote accepted")
+    }
+    Ok(())
+}

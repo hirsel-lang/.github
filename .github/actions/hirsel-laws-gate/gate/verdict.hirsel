@@ -1,0 +1,415 @@
+// The gate's verdict over one tests line: its `hirsel test --list --json` listing and its
+// `hirsel test --rerun --backend direct --json` run. Pure, so the laws drive it with reports.
+
+/// One listed law instance: its definition and, for a seeded law, the seed.
+pub type Instance {
+    definition: String,
+    seed: Option[u64]
+}
+
+/// What one tests line proved. `executed` counts listed instances that ran fresh on Direct
+/// and passed; `refusals` counts checked refusal cases. `passed` holds every definition that
+/// passed. Any entry in `problems` fails the line.
+pub type Judgement {
+    listed: u64,
+    executed: u64,
+    refusals: u64,
+    passed: List[String],
+    problems: List[String]
+}
+
+/// A tests line, as written, and the fewest instances it must execute.
+pub type Floor {
+    line: String,
+    count: u64
+}
+
+/// The words of a tests line, split as a POSIX shell splits words with no expansion: blanks
+/// separate words, single quotes keep every byte, double quotes keep every byte but let a
+/// backslash escape `"`, `\\`, `$` and `` ` ``, and an unquoted backslash keeps the next byte.
+/// `''` is an empty word. Nothing is evaluated.
+pub fn words(line: String) -> Result[List[String], String] {
+    let mut out: List[String] = list.new()
+    let b = string.as_bytes(line)
+    let n = list.len(b)
+    let mut word: Bytes = list.new()
+    let mut in_word = false
+    let mut i = 0u64
+    while i < n {
+        let c = b[i]
+        if c == 0x20 || c == 0x09 {
+            if in_word {
+                let w = string.from_utf8(take word) ?=> |_| "a word is not UTF-8"
+                list.push(mut out, take w)
+                word = list.new()
+                in_word = false
+            }
+            i += 1
+            continue
+        }
+        in_word = true
+        if c == 0x27 {
+            i += 1
+            while i < n && b[i] != 0x27 {
+                list.push(mut word, b[i])
+                i += 1
+            }
+            if i == n {
+                return Error("unterminated single quote")
+            }
+            i += 1
+        } else if c == 0x22 {
+            i += 1
+            while i < n && b[i] != 0x22 {
+                let d = b[i]
+                if d == 0x5C && i + 1 < n {
+                    let e = b[i + 1]
+                    if e == 0x22 || e == 0x5C || e == 0x24 || e == 0x60 {
+                        list.push(mut word, e)
+                        i += 2
+                        continue
+                    }
+                }
+                list.push(mut word, d)
+                i += 1
+            }
+            if i == n {
+                return Error("unterminated double quote")
+            }
+            i += 1
+        } else if c == 0x5C {
+            if i + 1 == n {
+                return Error("a trailing backslash escapes nothing")
+            }
+            list.push(mut word, b[i + 1])
+            i += 2
+        } else {
+            list.push(mut word, c)
+            i += 1
+        }
+    }
+    if in_word {
+        let w = string.from_utf8(take word) ?=> |_| "a word is not UTF-8"
+        list.push(mut out, take w)
+    }
+    Ok(take out)
+}
+
+/// The non-blank lines of text, trimmed.
+pub fn lines(text: String) -> List[String] {
+    let mut out: List[String] = list.new()
+    let mut at = 0u64
+    while let Some((line, next)) = string.next_line(text, at) {
+        let trimmed = string.trim(line)
+        if trimmed != "" {
+            list.push(mut out, string.from(trimmed))
+        }
+        at = next
+    }
+    out
+}
+
+/// The floors object: each key a tests line, each value a non-negative integer.
+pub fn floors(raw: String) -> Result[List[Floor], String] {
+    let mut out: List[Floor] = list.new()
+    if string.trim(raw) == "" {
+        return Ok(take out)
+    }
+    region r {
+        let doc = std.json.parse(r, raw) ?=> |_| "floors: not JSON"
+        let Obj(ms) = doc else {
+            return Error("floors: not a JSON object")
+        }
+        for m in ms {
+            let line = string.from(string.trim(text.as_string(m.key)))
+            let Some(count) = std.json.as_u64(m.value) else {
+                return Error("floors: `\(line)` is not a non-negative integer")
+            }
+            list.push(mut out, Floor(line: line, count: count))
+        }
+    }
+    Ok(take out)
+}
+
+fn show(i: Instance) -> String {
+    match i.seed {
+        None => clone(i.definition),
+        Some(s) => "\(i.definition) seed \(s)",
+    }
+}
+
+fn instance(row: std.json.Json) -> Option[Instance] {
+    let Ok(definition) = std.json.text_field(row, "definition") else {
+        return None
+    }
+    let seed = match std.json.field(row, "seed") {
+        None => None,
+        Some(v) => std.json.as_u64(v),
+    }
+    Some(Instance(definition: definition, seed: seed))
+}
+
+fn same(a: Instance, b: Instance) -> bool {
+    a.definition == b.definition && a.seed == b.seed
+}
+
+fn text_or(row: std.json.Json, key: String, missing: String) -> String {
+    match std.json.text_field(row, key) {
+        Ok(t) => t,
+        Error(_) => clone(missing),
+    }
+}
+
+fn is_true(row: std.json.Json, key: String) -> bool {
+    match std.json.bool_field(row, key) {
+        Ok(b) => b,
+        Error(_) => false,
+    }
+}
+
+/// The refusal envelope of a report that carries no `result.tests`.
+fn refused(doc: std.json.Json) -> String {
+    match std.json.field(doc, "error") {
+        Some(e) => "\(text_or(e, "code", "?")): \(text_or(e, "message", ""))",
+        None => "no result and no error",
+    }
+}
+
+fn failed_row(mut problems: List[String], name: String, row: std.json.Json) {
+    let timed_out = is_true(row, "timed_out")
+    let mut kind = "failed"
+    let mut detail = if timed_out {
+        "timed out"
+    } else {
+        "did not pass"
+    }
+    let mut site = "?"
+    if let Some(f) = std.json.field(row, "failure") {
+        kind = text_or(f, "kind", "failed")
+        detail = text_or(f, "detail", detail)
+        site = text_or(f, "site", "?")
+    }
+    list.push(mut problems, "\(name): \(kind) \(detail) at \(site)")
+    if let Ok(repro) = std.json.text_field(row, "repro") {
+        list.push(mut problems, "  repro: \(repro)")
+    }
+    if let Ok(out) = std.json.text_field(row, "stdout") {
+        if string.trim(out) != "" {
+            list.push(mut problems, "  stdout: \(string.trim(out))")
+        }
+    }
+}
+
+/// A checked refusal case is a `refusal: true` row from the run: the compiler refused the
+/// case where its `// expect: refuse` line says. It never appears in the listing and never
+/// counts as an executed law, but `summary.passed` includes it.
+fn refusal_row(mut j: Judgement, mut seen: List[String], row: std.json.Json) {
+    let name = text_or(row, "definition", "(unnamed refusal)")
+    if list.contains(seen, name) {
+        list.push(mut j.problems, "\(name): refusal case reported twice")
+        return
+    }
+    list.push(mut seen, clone(name))
+    let source = text_or(row, "source", "none")
+    if source != "checked" {
+        list.push(mut j.problems, "\(name): refusal case \(source), not checked")
+        return
+    }
+    let clean = match std.json.field(row, "failures") {
+        None => true,
+        Some(fs) => std.json.array_len(fs) == Some(0),
+    }
+    if !is_true(row, "passed") || !clean {
+        list.push(mut j.problems, "\(name): refusal case did not refuse as expected")
+        if let Some(fs) = std.json.field(row, "failures") {
+            if let Some(n) = std.json.array_len(fs) {
+                for k in 0u64 .. n {
+                    if let Some(f) = std.json.array_get(fs, k) {
+                        if let Some(t) = std.json.as_text(f) {
+                            list.push(mut j.problems, "  \(t)")
+                        } else {
+                            list.push(
+                                mut j.problems, "  \(text_or(f, "message", "unexpected verdict"))",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+    j.refusals += 1
+    list.push(mut j.passed, take name)
+}
+
+fn listing(mut j: Judgement, doc: std.json.Json) -> List[Instance] {
+    let mut expected: List[Instance] = list.new()
+    let Some(result) = std.json.field(doc, "result") else {
+        list.push(mut j.problems, "the test list was refused: \(refused(doc))")
+        return take expected
+    }
+    let Ok(rows) = std.json.array_field(result, "tests") else {
+        list.push(mut j.problems, "the test list was refused: \(refused(doc))")
+        return take expected
+    }
+    if let Ok(false) = std.json.bool_field(result, "complete") {
+        list.push(mut j.problems, "the listing is incomplete")
+    }
+    if let Some(u) = std.json.field(result, "uncovered") {
+        if std.json.array_len(u) != Some(0) && std.json.array_len(u) != None {
+            list.push(mut j.problems, "the listing leaves sources uncovered")
+        }
+    }
+    let n = match std.json.array_len(rows) {
+        Some(n) => n,
+        None => 0u64,
+    }
+    for i in 0u64 .. n {
+        let Some(row) = std.json.array_get(rows, i) else {
+            continue
+        }
+        let Some(k) = instance(row) else {
+            list.push(mut j.problems, "the listing has an unnamed row")
+            continue
+        }
+        for e in expected {
+            if same(e, k) {
+                list.push(mut j.problems, "the listing names \(show(k)) twice")
+            }
+        }
+        list.push(mut expected, take k)
+    }
+    take expected
+}
+
+fn summary(mut j: Judgement, result: std.json.Json) {
+    let Ok(s) = std.json.object_field(result, "summary") else {
+        list.push(mut j.problems, "the run has no summary")
+        return
+    }
+    let fresh = j.listed + j.refusals
+    let names: List[String] = ["passed", "failed", "timed_out", "cached", "not_run"]
+    for name in names {
+        let want = if name == "passed" {
+            fresh
+        } else {
+            0u64
+        }
+        match std.json.u64_field(s, name) {
+            Ok(got) => {
+                if got != want {
+                    list.push(mut j.problems, "summary \(name) is \(got), not \(want)")
+                }
+            },
+            Error(_) => list.push(mut j.problems, "summary lacks \(name)"),
+        }
+    }
+}
+
+fn run(mut j: Judgement, expected: List[Instance], doc: std.json.Json) {
+    let Some(result) = std.json.field(doc, "result") else {
+        list.push(mut j.problems, "the law run was refused: \(refused(doc))")
+        return
+    }
+    let Ok(rows) = std.json.array_field(result, "tests") else {
+        list.push(mut j.problems, "the law run was refused: \(refused(doc))")
+        return
+    }
+    let n = match std.json.array_len(rows) {
+        Some(n) => n,
+        None => 0u64,
+    }
+    let mut used: List[bool] = list.new()
+    let mut refusals: List[String] = list.new()
+    for i in 0u64 .. n {
+        let mut refusal = false
+        if let Some(row) = std.json.array_get(rows, i) {
+            if is_true(row, "refusal") {
+                refusal = true
+                refusal_row(mut j, mut refusals, row)
+            }
+        }
+        list.push(mut used, refusal)
+    }
+    for k in expected {
+        let name = show(k)
+        let mut hits = 0u64
+        let mut at = 0u64
+        for i in 0u64 .. n {
+            if used[i] {
+                continue
+            }
+            if let Some(row) = std.json.array_get(rows, i) {
+                if let Some(r) = instance(row) {
+                    if same(r, k) {
+                        hits += 1
+                        at = i
+                        used[i] = true
+                    }
+                }
+            }
+        }
+        if hits != 1 {
+            list.push(mut j.problems, "\(name): \(hits) results")
+            continue
+        }
+        let Some(row) = std.json.array_get(rows, at) else {
+            continue
+        }
+        let engine = text_or(row, "engine", "no engine")
+        if engine != "direct" {
+            list.push(mut j.problems, "\(name): ran on \(engine), not direct")
+            continue
+        }
+        let source = text_or(row, "source", "no source")
+        if source != "executed" {
+            list.push(mut j.problems, "\(name): \(source), not executed")
+            continue
+        }
+        if !is_true(row, "passed") || is_true(row, "timed_out") {
+            failed_row(mut j.problems, name, row)
+            continue
+        }
+        j.executed += 1
+        list.push(mut j.passed, clone(k.definition))
+    }
+    for i in 0u64 .. n {
+        if !used[i] {
+            let name = match std.json.array_get(rows, i) {
+                Some(row) => text_or(row, "definition", "(unnamed row)"),
+                None => "(unreadable row)",
+            }
+            list.push(mut j.problems, "\(name): ran but was not listed")
+        }
+    }
+    summary(mut j, result)
+}
+
+/// The verdict for one tests line from its listing and run reports.
+pub fn judge(listed: String, ran: String) -> Judgement {
+    let mut j = Judgement(
+        listed: 0,
+        executed: 0,
+        refusals: 0,
+        passed: list.new(),
+        problems: list.new(),
+    )
+    region r {
+        let expected = match std.json.parse(r, listed) {
+            Ok(doc) => listing(mut j, doc),
+            Error(_) => {
+                list.push(mut j.problems, "the test list is not JSON")
+                list.new()
+            },
+        }
+        j.listed = list.len(expected)
+        match std.json.parse(r, ran) {
+            Ok(doc) => run(mut j, expected, doc),
+            Error(_) => list.push(mut j.problems, "the law run is not JSON"),
+        }
+    }
+    if j.listed == 0 {
+        list.push(mut j.problems, "lists no tests")
+    }
+    take j
+}

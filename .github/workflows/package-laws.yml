@@ -4,7 +4,8 @@ name: Package laws
 # (push and pull_request on main and hirsel-0.6, and a staggered nightly schedule) and
 # its concurrency group. This workflow checks each package once, offline, and runs every
 # law suite on the Direct engine with a pinned bootstrap seed. Each listed test instance
-# must execute fresh and pass. A refused, missing, shrunk, cached, unlisted, timed-out or
+# must execute fresh and pass, and each checked refusal case (tests.refusals) must refuse
+# where its expect line says. A refused, missing, shrunk, cached, unlisted, timed-out or
 # empty run fails the gate. On a schedule or a manual dispatch it also runs the caller's
 # long corpus lines under the same gate.
 
@@ -18,7 +19,8 @@ on:
       tests:
         description: >-
           One hirsel test argument list per line: a package directory and any flags it needs,
-          such as grants. Empty means one line per entry in paths.
+          such as grants. Words split as a shell splits them, without expansion, so quote an
+          argument that holds spaces. Empty means one line per entry in paths.
         type: string
         default: ''
       package-store:

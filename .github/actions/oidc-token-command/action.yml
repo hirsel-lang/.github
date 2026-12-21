@@ -1,0 +1,86 @@
+name: Hirsel OIDC publish inputs
+description: >-
+  Write the GitHub Actions ID-token command for `hirsel publish --oidc-token-command`. With an
+  environment, also write the `--oidc-subject` and `--oidc-context` files for the calling
+  workflow and output `--source-commit`. Files land in a git-ignored directory below the working
+  directory, because hirsel reads OIDC inputs relative to it. The calling job needs
+  `permissions: id-token: write`. The token's workflow claim stays the calling workflow.
+inputs:
+  environment:
+    description: >-
+      Deployment environment of the publishing job, the fifth field of the
+      `["oidc",issuer,repo_id,workflow,environment]` subject. Empty writes only the token command.
+    required: false
+    default: ""
+  directory:
+    description: Directory below the working directory for the written files
+    required: false
+    default: .hirsel-oidc
+outputs:
+  token-command:
+    description: Token command, relative to the working directory
+    value: ${{ steps.write.outputs.token-command }}
+  path:
+    description: Absolute path of the token command
+    value: ${{ steps.write.outputs.path }}
+  subject:
+    description: Subject JSON file, relative to the working directory (with an environment)
+    value: ${{ steps.write.outputs.subject }}
+  context:
+    description: Dispatch context JSON file, relative to the working directory (with an environment)
+    value: ${{ steps.write.outputs.context }}
+  source-commit:
+    description: The full commit being published
+    value: ${{ steps.write.outputs.source-commit }}
+runs:
+  using: composite
+  steps:
+    - id: write
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        DIRECTORY: ${{ inputs.directory }}
+      run: |
+        set -euo pipefail
+        if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+          echo "::error::this job cannot request an ID token: grant it permissions: id-token: write" >&2
+          exit 1
+        fi
+        dir=${DIRECTORY%/}
+        if [[ -z "$dir" || "$dir" == /* || "/$dir/" == */../* || "/$dir/" == */./* ]]; then
+          echo "::error::directory must be a plain path below the working directory" >&2
+          exit 1
+        fi
+        (umask 077 && mkdir -p "$dir")
+        printf '*\n' > "$dir/.gitignore"
+        # The provider's sole argument is the exact per-intent audience.
+        cat > "$dir/token" <<'TOKEN'
+        #!/usr/bin/env bash
+        set -euo pipefail
+
+        printf 'Authorization: Bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" |
+            curl --proto '=https' --tlsv1.2 -fsS --header @- \
+                "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=$1" |
+            jq -erj '.value | strings | select(length > 0)'
+        TOKEN
+        chmod 500 "$dir/token"
+        {
+          echo "token-command=$dir/token"
+          echo "path=$PWD/$dir/token"
+          echo "source-commit=$GITHUB_SHA"
+        } >> "$GITHUB_OUTPUT"
+        [[ -n "$ENVIRONMENT" ]] || exit 0
+        # GITHUB_WORKFLOW_REF is OWNER/REPO/.github/workflows/FILE@REF.
+        workflow=${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}
+        workflow=${workflow%%@*}
+        jq -cn --arg id "$GITHUB_REPOSITORY_ID" --arg workflow "$workflow" --arg env "$ENVIRONMENT" \
+          '["oidc","https://token.actions.githubusercontent.com",$id,$workflow,$env]' > "$dir/subject.json"
+        jq -cn --arg event_name "$GITHUB_EVENT_NAME" --arg repository "$GITHUB_REPOSITORY" \
+          --arg repository_id "$GITHUB_REPOSITORY_ID" --arg workflow_ref "$GITHUB_WORKFLOW_REF" \
+          --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" \
+          '{event_name: $event_name, repository: $repository, repository_id: $repository_id, workflow_ref: $workflow_ref, ref: $ref, sha: $sha}' \
+          > "$dir/context.json"
+        {
+          echo "subject=$dir/subject.json"
+          echo "context=$dir/context.json"
+        } >> "$GITHUB_OUTPUT"

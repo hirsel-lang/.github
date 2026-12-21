@@ -1,0 +1,238 @@
+// The laws gate: run each tests line offline on Direct and pass only when every listed
+// instance executed fresh and passed and every checked refusal case refused as expected.
+//
+// hirsel run gate --grant Stdout --grant Stderr --grant Tasks --grant "Exec=POLICY hirsel"
+//     --dir OUT -- --label L --test-timeout S [--package-store P]
+//     --tests TEXT [--required TEXT] [--floors JSON]
+//
+// The Exec policy's `repo` directory is the caller's checkout. OUT receives `summary.md`
+// (the step summary) and `executed` (the executed count).
+
+type Host {
+    out: Stdout,
+    err: Stderr,
+    tasks: Tasks,
+    programs: Exec,
+    dir: Dir
+}
+
+type Options {
+    label: String,
+    timeout: String,
+    store: String,
+    tests: String,
+    required: String,
+    floors: String
+}
+
+pub fn main(
+    a: Args,
+    out: Stdout,
+    err: Stderr,
+    tasks: Tasks,
+    x: Exec,
+    dir: Dir,
+) -> Result[(), Exit] waits {
+    let h = Host(out: out, err: err, tasks: tasks, programs: x, dir: dir)
+    let mut argv: List[String] = list.new()
+    for i in 0u64 .. args.len(a) {
+        if let Some(word) = args.get(a, i) {
+            list.push(mut argv, clone(word))
+        }
+    }
+    match gate(h, argv) {
+        Ok(true) => Ok(()),
+        Ok(false) => Error(Exit(status: 1)),
+        Error(why) => {
+            let _ = stderr.write(h.err, "laws gate: \(why)\n")
+            Error(Exit(status: 2))
+        },
+    }
+}
+
+fn options(argv: List[String]) -> Result[Options, String] {
+    let mut o = Options(
+        label: "laws",
+        timeout: "300",
+        store: "",
+        tests: "",
+        required: "",
+        floors: "",
+    )
+    let mut i = 0u64
+    while i < list.len(argv) {
+        let flag = clone(argv[i])
+        if i + 1 >= list.len(argv) {
+            return Error("\(flag) needs a value")
+        }
+        let value = clone(argv[i + 1])
+        if flag == "--label" {
+            o.label = value
+        } else if flag == "--test-timeout" {
+            o.timeout = value
+        } else if flag == "--package-store" {
+            o.store = value
+        } else if flag == "--tests" {
+            o.tests = value
+        } else if flag == "--required" {
+            o.required = value
+        } else if flag == "--floors" {
+            o.floors = value
+        } else {
+            return Error("unknown option \(flag)")
+        }
+        i += 2
+    }
+    Ok(take o)
+}
+
+fn say(h: Host, line: String) -> Result[(), String] waits {
+    let _ = stdout.write(h.out, "\(line)\n") ?=> |_| "cannot write stdout"
+    Ok(())
+}
+
+/// Runs the pinned hirsel in the checkout and returns its exit status and stdout.
+fn hirsel(h: Host, argv: List[String]) -> Result[(i64, String), String] waits {
+    let mut words: List[Bytes] = list.new()
+    for arg in argv {
+        list.push(mut words, string.into_bytes(clone(arg)))
+    }
+    let cmd = Launch(
+        program: "hirsel",
+        args: take words,
+        env: list.new(),
+        dir: "repo",
+        path: "",
+        io: Streams(stdin: Discard, stdout: Piped, stderr: Piped),
+    )
+    let result = std.exec.output(h.tasks, h.programs, cmd, bytes 33554432, bytes 8388608, Never)
+        ?=> |_| "cannot launch or read hirsel"
+    let _ = stderr.write(h.err, string.lossy_utf8(result.stderr.data))
+    if result.stdout.truncated {
+        return Error("hirsel test output exceeded 256 MiB")
+    }
+    let status = match result.termination {
+        Exited(code) => int.widen(code),
+        Signalled(_) => -1i64,
+    }
+    Ok((status, string.lossy_utf8(result.stdout.data)))
+}
+
+fn gate(h: Host, argv: List[String]) -> Result[bool, String] waits {
+    let o = options(argv)?
+    let mut errors: List[String] = list.new()
+    let floors = match verdict.floors(o.floors) {
+        Ok(f) => f,
+        Error(why) => {
+            list.push(mut errors, take why)
+            list.new()
+        },
+    }
+    let required = verdict.lines(o.required)
+    let lines = verdict.lines(o.tests)
+    if list.len(lines) == 0 {
+        list.push(mut errors, "no tests lines")
+    }
+    let mut passed: List[String] = list.new()
+    let mut md = "### \(o.label) (direct)\n\n| tests | listed | executed | refusals | verdict |\n|---|---:|---:|---:|---|\n"
+    let mut total = 0u64
+    for line in lines {
+        let words = match verdict.words(line) {
+            Ok(w) => w,
+            Error(why) => {
+                list.push(mut errors, "`\(line)`: \(why)")
+                continue
+            },
+        }
+        let mut base: List[String] = ["test"]
+        let mut has_scope = false
+        for w in words {
+            if w == "--all" || w == "--affected" {
+                has_scope = true
+            }
+            list.push(mut base, clone(w))
+        }
+        if !has_scope {
+            list.push(mut base, "--all")
+        }
+        list.push(mut base, "--frozen")
+        if o.store != "" {
+            list.push(mut base, "--package-store")
+            list.push(mut base, clone(o.store))
+        }
+        let mut lister = clone(base)
+        list.push(mut lister, "--list")
+        list.push(mut lister, "--json")
+        let mut runner = clone(base)
+        let extra: List[
+            String,
+        ] = [
+            "--rerun",
+            "--backend",
+            "direct",
+            "--test-timeout",
+            clone(o.timeout),
+            "-j",
+            "2",
+            "--json",
+        ]
+        for w in extra {
+            list.push(mut runner, clone(w))
+        }
+        say(h, "::group::hirsel test \(line) (direct)")?
+        let (list_status, listed) = hirsel(h, lister)?
+        let (run_status, ran) = hirsel(h, runner)?
+        say(h, "::endgroup::")?
+        let mut j = verdict.judge(listed, ran)
+        for f in floors {
+            if f.line == line && j.executed < f.count {
+                list.push(
+                    mut j.problems, "shrunk: \(j.executed) executed, below the floor of \(f.count)",
+                )
+            }
+        }
+        if list_status != 0 || run_status != 0 {
+            list.push(mut j.problems, "exit \(list_status) listing, \(run_status) running")
+        }
+        total += j.executed
+        say(
+            h, "\(line) (direct): \(j.executed) executed of \(j.listed) listed, \(j.refusals) refusal cases checked",
+        )?
+        for p in j.problems {
+            say(h, p)?
+        }
+        let mark = if list.len(j.problems) == 0 {
+            "pass"
+        } else {
+            "FAIL"
+        }
+        string.push(
+            mut md, "| `\(line)` | \(j.listed) | \(j.executed) | \(j.refusals) | \(mark) |\n",
+        )
+        if list.len(j.problems) != 0 {
+            list.push(mut errors, "`\(line)`: \(j.executed) executed of \(j.listed) listed")
+        }
+        for d in j.passed {
+            list.push(mut passed, clone(d))
+        }
+    }
+    for f in floors {
+        if !list.contains(lines, f.line) {
+            list.push(mut errors, "floor for `\(f.line)` matches no tests line")
+        }
+    }
+    for d in required {
+        if !list.contains(passed, d) {
+            list.push(mut errors, "required law \(d) did not execute and pass")
+        }
+    }
+    string.push(
+        mut md, "\n\(total) executed and passed; \(list.len(required)) required laws; \(list.len(errors)) errors\n",
+    )
+    std.file.write(h.dir, "summary.md", string.as_bytes(md)) ?=> |_| "cannot write summary.md"
+    std.file.write(h.dir, "executed", string.as_bytes("\(total)")) ?=> |_| "cannot write executed"
+    for e in errors {
+        say(h, "::error::\(o.label): \(e)")?
+    }
+    Ok(list.len(errors) == 0)
+}
