@@ -2,7 +2,8 @@ name: Hirsel laws gate
 description: >-
   Run hirsel test argument lists offline and pass only when every listed
   instance executed fresh and passed and every checked refusal case refused as expected: a
-  refused, missing, shrunk, cached, skipped, not-run, timed-out, unlisted or empty run fails.
+  refused, missing, shrunk, cached, skipped, not-run, timed-out, unlisted or empty run fails, and
+  so does a run of a test that required does not name.
 inputs:
   tests:
     description: >-
@@ -19,7 +20,10 @@ inputs:
     description: Package store holding the locked dependencies, absolute or repository-relative; empty uses the default store.
     default: ""
   required:
-    description: Full test definitions (package@major/module/name), one per line, that must each execute and pass in this run.
+    description: >-
+      Full test definitions (package@major/module/name), one per line, that must each execute and pass in this run. It must name every
+      test the run executes and every refusal case it checks, except generated run_suites cases on
+      a line that has a floor; the gate prints the lines to add.
     default: ""
   floors:
     description: JSON object mapping a tests line, as written, to the fewest instances it must execute.

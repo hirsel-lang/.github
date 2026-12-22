@@ -413,3 +413,26 @@ pub fn judge(listed: String, ran: String) -> Judgement {
     }
     take j
 }
+
+/// A `run_suites` case: `package@major/suite_FILE/run_case_NAME`.
+fn generated(definition: String) -> bool {
+    let Some((module, name)) = string.rsplit_once(definition, "/") else {
+        return false
+    }
+    let Some((_, suite)) = string.rsplit_once(module, "/") else {
+        return false
+    }
+    string.starts_with(suite, "suite_") && string.starts_with(name, "run_case_")
+}
+
+/// Every passed definition, once, that `required` does not name. A floor on the tests line
+/// stands in for its generated cases and for nothing else.
+pub fn unregistered(passed: List[String], required: List[String], floored: bool) -> List[String] {
+    let mut out: List[String] = list.new()
+    for d in passed {
+        if !list.contains(required, d) && !list.contains(out, d) && !(floored && generated(d)) {
+            list.push(mut out, clone(d))
+        }
+    }
+    out
+}

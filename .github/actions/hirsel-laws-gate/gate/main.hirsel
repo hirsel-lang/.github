@@ -1,5 +1,6 @@
 // The laws gate: run each tests line offline and pass only when every listed
-// instance executed fresh and passed and every checked refusal case refused as expected.
+// instance executed fresh and passed, every checked refusal case refused as expected, and
+// `required` names every one of them.
 //
 // hirsel run gate --grant Stdout --grant Stderr --grant Tasks --grant "Exec=POLICY hirsel"
 //     --dir OUT -- --label L --test-timeout S [--package-store P]
@@ -134,6 +135,7 @@ fn gate(h: Host, argv: List[String]) -> Result[bool, String] waits {
         list.push(mut errors, "no tests lines")
     }
     let mut passed: List[String] = list.new()
+    let mut missing: List[String] = list.new()
     let mut md = "### \(o.label)\n\n| tests | listed | executed | refusals | verdict |\n|---|---:|---:|---:|---|\n"
     let mut total = 0u64
     for line in lines {
@@ -175,7 +177,9 @@ fn gate(h: Host, argv: List[String]) -> Result[bool, String] waits {
         let (run_status, ran) = hirsel(h, runner)?
         say(h, "::endgroup::")?
         let mut j = verdict.judge(listed, ran)
+        let mut floored = false
         for f in floors {
+            floored = floored || f.line == line
             if f.line == line && j.executed < f.count {
                 list.push(
                     mut j.problems, "shrunk: \(j.executed) executed, below the floor of \(f.count)",
@@ -203,6 +207,11 @@ fn gate(h: Host, argv: List[String]) -> Result[bool, String] waits {
         if list.len(j.problems) != 0 {
             list.push(mut errors, "`\(line)`: \(j.executed) executed of \(j.listed) listed")
         }
+        for d in verdict.unregistered(j.passed, required, floored) {
+            if !list.contains(missing, d) {
+                list.push(mut missing, clone(d))
+            }
+        }
         for d in j.passed {
             list.push(mut passed, clone(d))
         }
@@ -216,6 +225,23 @@ fn gate(h: Host, argv: List[String]) -> Result[bool, String] waits {
         if !list.contains(passed, d) {
             list.push(mut errors, "required law \(d) did not execute and pass")
         }
+    }
+    if !list.is_empty(missing) {
+        let input = if o.label == "corpus" {
+            "corpus-required"
+        } else {
+            "required"
+        }
+        list.push(
+            mut errors, "\(list.len(missing)) tests ran that `\(input)` does not name, so losing one would go unseen",
+        )
+        say(h, "Add these lines to `\(input)`:")?
+        string.push(mut md, "\nAdd these lines to `\(input)`:\n\n```\n")
+        for d in missing {
+            say(h, d)?
+            string.push(mut md, "\(d)\n")
+        }
+        string.push(mut md, "```\n")
     }
     string.push(
         mut md, "\n\(total) executed and passed; \(list.len(required)) required laws; \(list.len(errors)) errors\n",

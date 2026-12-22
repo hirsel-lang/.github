@@ -374,3 +374,27 @@ fn tests_lines_split_like_a_shell_without_expansion() -> Result[(), String] {
     }
     Ok(())
 }
+
+@test
+fn a_passing_test_that_required_omits_is_named_once() {
+    let passed: List[
+        String,
+    ] = [
+        "p@1/m/a",
+        "p@1/m/b",
+        "p@1/m/b",
+        "refusals/bad.hirsel",
+        "p@1/suite_uri/run_case_x",
+        "p@1/suite_uri/helper",
+        "p@1/m/run_case_x",
+    ]
+    let required: List[String] = ["p@1/m/a", "p@1/m/gone"]
+    let named: List[
+        String,
+    ] = ["p@1/m/b", "refusals/bad.hirsel", "p@1/suite_uri/helper", "p@1/m/run_case_x"]
+    assert(verdict.unregistered(passed, required, true) == named)
+    // Without a floor nothing guards the generated case either.
+    let unfloored = verdict.unregistered(passed, required, false)
+    assert(list.len(unfloored) == 5 && list.contains(unfloored, "p@1/suite_uri/run_case_x"))
+    assert(verdict.unregistered(passed, passed, false) == [])
+}
