@@ -1,6 +1,6 @@
 name: Released toolchain
 
-# Consumer add check on Direct: no published release reads .hdata packages yet, so each
+# Consumer add check: no published release reads .hdata packages yet, so each
 # package is packed with the pinned bootstrap seed at the event commit and added to a new
 # consumer, which must then lock and check.
 
@@ -61,7 +61,7 @@ jobs:
           result=0
           while IFS= read -r package; do
             [[ -n "${package// }" ]] || continue
-            # Direct selects a package from its workspace root: the nearest directory with a lock.
+            # Hirsel selects a package from its workspace root: the nearest directory with a lock.
             workspace=$package
             while [[ ! -f "$workspace/hirsel.lock" && "$workspace" != . ]]; do
               workspace=$(dirname "$workspace")

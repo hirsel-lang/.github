@@ -1,5 +1,5 @@
 // The gate's verdict over one tests line: its `hirsel test --list --json` listing and its
-// `hirsel test --rerun --backend direct --json` run. Pure, so the laws drive it with reports.
+// `hirsel test --rerun --json` run. Pure, so the laws drive it with reports.
 
 /// One listed law instance: its definition and, for a seeded law, the seed.
 pub type Instance {
@@ -7,7 +7,7 @@ pub type Instance {
     seed: Option[u64]
 }
 
-/// What one tests line proved. `executed` counts listed instances that ran fresh on Direct
+/// What one tests line proved. `executed` counts listed instances that ran fresh
 /// and passed; `refusals` counts checked refusal cases. `passed` holds every definition that
 /// passed. Any entry in `problems` fails the line.
 pub type Judgement {
@@ -358,7 +358,7 @@ fn run(mut j: Judgement, expected: List[Instance], doc: std.json.Json) {
         }
         let engine = text_or(row, "engine", "no engine")
         if engine != "direct" {
-            list.push(mut j.problems, "\(name): ran on \(engine), not direct")
+            list.push(mut j.problems, "\(name): ran on \(engine), not native code")
             continue
         }
         let source = text_or(row, "source", "no source")

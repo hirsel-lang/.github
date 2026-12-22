@@ -3,7 +3,7 @@ name: Package laws
 # The one laws workflow for hirsel-lang package repos. A caller owns its triggers
 # (push and pull_request on main and hirsel-0.6, and a staggered nightly schedule) and
 # its concurrency group. This workflow checks each package once, offline, and runs every
-# law suite on the Direct engine with a pinned bootstrap seed. Each listed test instance
+# law suite with a pinned bootstrap seed. Each listed test instance
 # must execute fresh and pass, and each checked refusal case (tests.refusals) must refuse
 # where its expect line says. A refused, missing, shrunk, cached, unlisted, timed-out or
 # empty run fails the gate. On a schedule or a manual dispatch it also runs the caller's
@@ -86,12 +86,8 @@ on:
           with the bootstrap seed. Empty skips the add job.
         type: string
         default: ''
-      backends:
-        description: JSON array of engines. Direct is the only engine; cranelift and llvm are retired.
-        type: string
-        default: '["direct"]'
       arches:
-        description: JSON array of Linux architectures. Direct seeds exist for x86_64 only.
+        description: JSON array of Linux architectures. Seeds exist for x86_64 only.
         type: string
         default: '["x86_64"]'
       version:
@@ -124,9 +120,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Refuse retired engines, architectures and toolchains
+      - name: Refuse retired architectures and toolchains
         env:
-          BACKENDS: ${{ inputs.backends }}
           ARCHES: ${{ inputs.arches }}
           VERSION: ${{ inputs.version }}
           FIXTURES: ${{ inputs.fixtures }}
@@ -135,12 +130,8 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          if ! jq -e 'type == "array" and length > 0 and all(. == "direct")' <<< "$BACKENDS" > /dev/null; then
-            echo "::error::backends $BACKENDS: Direct is the only engine; cranelift and llvm are retired"
-            status=1
-          fi
           if ! jq -e 'type == "array" and length > 0 and all(. == "x86_64")' <<< "$ARCHES" > /dev/null; then
-            echo "::error::arches $ARCHES: Direct bootstrap seeds exist for x86_64 only"
+            echo "::error::arches $ARCHES: bootstrap seeds exist for x86_64 only"
             status=1
           fi
           if [[ -n "$VERSION" ]]; then
@@ -191,7 +182,7 @@ jobs:
           PACKAGE_STORE: ${{ steps.store.outputs.path }}
         run: |
           set -euo pipefail
-          # Direct selects a package from its workspace root: the nearest directory with a lock.
+          # Hirsel selects a package from its workspace root: the nearest directory with a lock.
           while IFS= read -r package; do
             [[ -n "${package// }" ]] || continue
             echo "::group::$package"
@@ -215,13 +206,12 @@ jobs:
         run: bash -euo pipefail -c "$CHECKS"
 
   laws:
-    name: laws (${{ matrix.arch }}, ${{ matrix.backend }})
+    name: laws (${{ matrix.arch }})
     needs: validate
     strategy:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(inputs.arches) }}
-        backend: ${{ fromJSON(inputs.backends) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -252,7 +242,7 @@ jobs:
           floors: ${{ inputs.floors }}
 
   corpus:
-    name: corpus (direct)
+    name: corpus
     needs: validate
     if: >-
       inputs.corpus != '' && (inputs.run-corpus || github.event_name == 'schedule' ||

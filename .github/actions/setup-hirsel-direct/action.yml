@@ -1,7 +1,7 @@
-name: Set up Hirsel for Direct
+name: Set up Hirsel
 description: >-
-  Install a checksum-pinned Hirsel bootstrap seed, the self-hosted compiler that runs package laws
-  on the Direct engine. Linux x86-64 only.
+  Install a checksum-pinned Hirsel bootstrap seed, the self-hosted compiler that runs package laws.
+  Linux x86-64 only.
 inputs:
   seed:
     description: Bootstrap seed release tag in hirsel-lang/hirsel; empty selects the pinned seed.
@@ -37,7 +37,7 @@ runs:
           fi
         fi
         if [[ "$(uname -s):$(uname -m)" != Linux:x86_64 ]]; then
-          echo "::error::no Direct bootstrap seed for $(uname -s) $(uname -m); seeds are Linux x86-64 only" >&2
+          echo "::error::no bootstrap seed for $(uname -s) $(uname -m); seeds are Linux x86-64 only" >&2
           exit 1
         fi
         archive=hirsel-seed-x86_64-unknown-linux-gnu.tar.gz

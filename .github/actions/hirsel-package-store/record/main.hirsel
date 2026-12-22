@@ -1,4 +1,4 @@
-// Direct seeds admit the closure via an Archive binding. Carry the original Git
+// Seeds admit the closure via an Archive binding. Carry the original Git
 // binding across that boundary only after the locked head survives pack and vendor.
 fn source_key(url: String, rev: String, dir: String) -> Result[String, String] {
     if !string.starts_with(url, "https://")

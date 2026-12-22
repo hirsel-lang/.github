@@ -1,6 +1,6 @@
 name: Hirsel laws gate
 description: >-
-  Run hirsel test argument lists on the Direct engine, offline, and pass only when every listed
+  Run hirsel test argument lists offline and pass only when every listed
   instance executed fresh and passed and every checked refusal case refused as expected: a
   refused, missing, shrunk, cached, skipped, not-run, timed-out, unlisted or empty run fails.
 inputs:

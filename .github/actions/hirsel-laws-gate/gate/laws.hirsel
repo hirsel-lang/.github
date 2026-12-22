@@ -179,7 +179,7 @@ fn corpus() -> List[Case] {
             ),
             2,
             0,
-            "p@1/m/a: ran on interp, not direct",
+            "p@1/m/a: ran on interp, not native code",
         ),
     )
     list.push(

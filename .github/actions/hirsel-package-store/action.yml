@@ -1,14 +1,14 @@
 name: Hirsel package store
 description: >-
-  Build the package store that Direct reads locked published libraries from. Direct never
+  Build the package store that Hirsel reads locked published libraries from. Hirsel never
   fetches over the network, so this first stores every library bundled in the installed seed's
   toolchain packages (which carry the Via and Store rows a toolchain package reaches, such as
   s3 and aws_sigv4 through store@1), then downloads each locked registry release frame it still
-  lacks, and clones each locked Git source at its pinned revision and packs it with Direct,
+  lacks, and clones each locked Git source at its pinned revision and packs it with Hirsel,
   refusing a root that differs from the lock. hirsel vendor verifies each packed closure into
   the store. Each verified Git locator gets a commit record, including when two commits
   pack to the same root and when a manifest binds by Git a root its lock reaches Via or in
-  the Store. Direct checks every root again when it reads one. Run it after
+  the Store. Hirsel checks every root again when it reads one. Run it after
   setup-hirsel-direct in the repository checkout.
 inputs:
   package-store:
@@ -33,7 +33,7 @@ runs:
           printf 'path=%s\n' "$(realpath -e -- "$PACKAGE_STORE")" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        # The user package store: Direct writes packages only there or below its working directory.
+        # The user package store: Hirsel writes packages only there or below its working directory.
         store=${HIRSEL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hirsel}/packages
         mkdir -p "$store"
         ln -sfn "$store" "$RUNNER_TEMP/hirsel-packages"
@@ -123,7 +123,7 @@ runs:
             read -r root url rev dir <<< "$row"
             store_git "$root" "$url" "$rev" "$dir"
           done
-          # A manifest can bind by Git a root its lock reaches Via or in the Store. Direct still
+          # A manifest can bind by Git a root its lock reaches Via or in the Store. Hirsel still
           # wants that commit's record, so the source must pack to the root here too.
           local member owner linked=" "
           local -a members=()
@@ -142,7 +142,7 @@ runs:
           done
         }
 
-        # Pack one locked Git source with Direct after storing its own dependencies, then let
+        # Pack one locked Git source with Hirsel after storing its own dependencies, then let
         # hirsel lock and hirsel vendor admit its closure through a package that depends on it.
         store_git() {
           local root=$1 url=$2 rev=$3 dir=$4 src pkg ws packed id seed key actual format=sha1
@@ -165,13 +165,13 @@ runs:
           printf '%s\n' '* -text -crlf -ident -filter !working-tree-encoding' > "$src/.git/info/attributes"
           git -C "$src" checkout -q --detach "$rev"
           pkg=$src${dir:+/$dir}
-          # Direct selects a package from its workspace root: the nearest directory with a lock.
+          # Hirsel selects a package from its workspace root: the nearest directory with a lock.
           ws=$pkg
           while [[ ! -f "$ws/hirsel.lock" && "$ws" != "$src" ]]; do ws=$(dirname "$ws"); done
           [[ ! -f "$ws/hirsel.lock" ]] || store_workspace "$ws"
           if ! packed=$(cd "$ws" && hirsel pack "$(realpath -m --relative-to="$ws" "$pkg")" --locked \
             --package-store "$store" -o .hirsel-pack.hpkg < /dev/null); then
-            echo "::error::Direct cannot pack the locked source $url@$rev${dir:+ ($dir)}; lock a revision this seed reads"
+            echo "::error::Hirsel cannot pack the locked source $url@$rev${dir:+ ($dir)}; lock a revision this seed reads"
             exit 1
           fi
           # hirsel pack prints its head first, then the rest of the closure.

@@ -1,4 +1,4 @@
-// The laws gate: run each tests line offline on Direct and pass only when every listed
+// The laws gate: run each tests line offline and pass only when every listed
 // instance executed fresh and passed and every checked refusal case refused as expected.
 //
 // hirsel run gate --grant Stdout --grant Stderr --grant Tasks --grant "Exec=POLICY hirsel"
@@ -134,7 +134,7 @@ fn gate(h: Host, argv: List[String]) -> Result[bool, String] waits {
         list.push(mut errors, "no tests lines")
     }
     let mut passed: List[String] = list.new()
-    let mut md = "### \(o.label) (direct)\n\n| tests | listed | executed | refusals | verdict |\n|---|---:|---:|---:|---|\n"
+    let mut md = "### \(o.label)\n\n| tests | listed | executed | refusals | verdict |\n|---|---:|---:|---:|---|\n"
     let mut total = 0u64
     for line in lines {
         let words = match verdict.words(line) {
@@ -166,20 +166,11 @@ fn gate(h: Host, argv: List[String]) -> Result[bool, String] waits {
         let mut runner = clone(base)
         let extra: List[
             String,
-        ] = [
-            "--rerun",
-            "--backend",
-            "direct",
-            "--test-timeout",
-            clone(o.timeout),
-            "-j",
-            "2",
-            "--json",
-        ]
+        ] = ["--rerun", "--test-timeout", clone(o.timeout), "-j", "2", "--json"]
         for w in extra {
             list.push(mut runner, clone(w))
         }
-        say(h, "::group::hirsel test \(line) (direct)")?
+        say(h, "::group::hirsel test \(line)")?
         let (list_status, listed) = hirsel(h, lister)?
         let (run_status, ran) = hirsel(h, runner)?
         say(h, "::endgroup::")?
@@ -196,7 +187,7 @@ fn gate(h: Host, argv: List[String]) -> Result[bool, String] waits {
         }
         total += j.executed
         say(
-            h, "\(line) (direct): \(j.executed) executed of \(j.listed) listed, \(j.refusals) refusal cases checked",
+            h, "\(line): \(j.executed) executed of \(j.listed) listed, \(j.refusals) refusal cases checked",
         )?
         for p in j.problems {
             say(h, p)?
