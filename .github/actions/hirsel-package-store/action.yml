@@ -23,6 +23,13 @@ outputs:
 runs:
   using: composite
   steps:
+    # The store script needs Bash 4 and GNU realpath and cp.
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        set -euo pipefail
+        brew install --quiet bash coreutils zstd
+        printf '%s\n' "$(brew --prefix)/bin" "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
     - id: store
       shell: bash
       env:

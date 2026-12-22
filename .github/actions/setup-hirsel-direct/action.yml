@@ -1,7 +1,7 @@
 name: Set up Hirsel
 description: >-
   Install a checksum-pinned Hirsel bootstrap seed, the self-hosted compiler that runs package laws.
-  Linux x86-64 only.
+  Linux x86-64 and Apple Silicon macOS.
 inputs:
   seed:
     description: Bootstrap seed release tag in hirsel-lang/hirsel; empty selects the pinned seed.
@@ -23,11 +23,24 @@ runs:
         SEED_SHA256: ${{ inputs.sha256 }}
       run: |
         set -euo pipefail
-        if [[ -z "$SEED" ]]; then
-          seed=bootstrap-c5906299
-          sha256=90a9c0e58c7fdd02b69d278b016f952d4bd13132409ec01824cd8aa0abb1d90d
-          executable=715817e4f0877fcc466b681920b9c655fb3f29f9c64c74d26ef794b0ccb26a69
-        else
+        case "$(uname -s):$(uname -m)" in
+          Linux:x86_64)
+            target=x86_64-unknown-linux-gnu
+            sha256=0454cc21ca212dece1e62f3e6cf3bd53d43c5a98a2385d39ecfec83b6e45398b
+            executable=22dd001e5ac0544a969c99ebd99e4b6d3ce09e6c51b91dcc8ed4b042bcebec21
+            ;;
+          Darwin:arm64)
+            target=aarch64-apple-darwin
+            sha256=a0613d85c32cc6e634cd3278e4c436b709f4d42d3862f9afceab7bc0a116eae9
+            executable=9add34ae50a5ba92dd75ac7b406b94d39ed0acb2c44f194d519f62b859c9b5c0
+            ;;
+          *)
+            echo "::error::no bootstrap seed for $(uname -s) $(uname -m); seeds are Linux x86-64 and macOS arm64 only" >&2
+            exit 1
+            ;;
+        esac
+        seed=bootstrap-f4c046c5
+        if [[ -n "$SEED" ]]; then
           executable=
           seed=$SEED
           sha256=$SEED_SHA256
@@ -36,22 +49,18 @@ runs:
             exit 1
           fi
         fi
-        if [[ "$(uname -s):$(uname -m)" != Linux:x86_64 ]]; then
-          echo "::error::no bootstrap seed for $(uname -s) $(uname -m); seeds are Linux x86-64 only" >&2
-          exit 1
-        fi
-        archive=hirsel-seed-x86_64-unknown-linux-gnu.tar.gz
+        archive=hirsel-seed-$target.tar.gz
         download=$(mktemp -d "$RUNNER_TEMP/hirsel-download.XXXXXXXX")
         trap 'rm -rf "$download"' EXIT
         curl --proto '=https' --tlsv1.2 --retry 2 --retry-all-errors -fsSL \
           "https://github.com/hirsel-lang/hirsel/releases/download/$seed/$archive" \
           -o "$download/$archive"
-        printf '%s  %s\n' "$sha256" "$download/$archive" | sha256sum --check --strict
+        printf '%s  %s\n' "$sha256" "$download/$archive" | shasum -a 256 --check --strict
         root=$(mktemp -d "$RUNNER_TEMP/hirsel-direct.XXXXXXXX")
         tar -xzf "$download/$archive" -C "$root"
         test -x "$root/hirsel"
         if [[ -n "$executable" ]]; then
-          printf '%s  %s\n' "$executable" "$root/hirsel" | sha256sum --check --strict
+          printf '%s  %s\n' "$executable" "$root/hirsel" | shasum -a 256 --check --strict
         fi
         echo "seed $seed: $("$root/hirsel" --version | sed -n '2p')"
         printf 'root=%s\n' "$root" >> "$GITHUB_OUTPUT"
