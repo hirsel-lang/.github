@@ -160,7 +160,7 @@ jobs:
   add:
     needs: validate
     if: inputs.add-paths != ''
-    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@08da355f0774d052b661f031301c31ef452bdbc5
+    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@abbf6a52d37fa580041ec0e27ad6318cca9e7bdc
     with:
       package-paths: ${{ inputs.add-paths }}
       package-allow: ${{ inputs.allow }}
@@ -177,7 +177,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@5bd422b6b585aa3e370757a442eced5b22427598
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@7a61dd6df29bb6e9870995c04c6041f0eec4e3da
         with:
           seed: ${{ inputs.seed }}
           sha256: ${{ inputs.seed-sha256 }}
@@ -228,7 +228,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@5bd422b6b585aa3e370757a442eced5b22427598
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@7a61dd6df29bb6e9870995c04c6041f0eec4e3da
         with:
           seed: ${{ inputs.seed }}
           sha256: ${{ inputs.seed-sha256 }}
@@ -263,7 +263,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@5bd422b6b585aa3e370757a442eced5b22427598
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@7a61dd6df29bb6e9870995c04c6041f0eec4e3da
         with:
           seed: ${{ inputs.seed }}
           sha256: ${{ inputs.seed-sha256 }}
