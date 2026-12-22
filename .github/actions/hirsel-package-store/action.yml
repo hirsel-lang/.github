@@ -167,7 +167,7 @@ runs:
           ws=$pkg
           while [[ ! -f "$ws/hirsel.lock" && "$ws" != "$src" ]]; do ws=$(dirname "$ws"); done
           [[ ! -f "$ws/hirsel.lock" ]] || store_workspace "$ws"
-          if ! packed=$(cd "$ws" && hirsel pack "$(realpath -m --relative-to="$ws" "$pkg")" --frozen \
+          if ! packed=$(cd "$ws" && hirsel pack "$(realpath -m --relative-to="$ws" "$pkg")" --locked \
             --package-store "$store" -o .hirsel-pack.hpkg < /dev/null); then
             echo "::error::Direct cannot pack the locked source $url@$rev${dir:+ ($dir)}; lock a revision this seed reads"
             exit 1
@@ -183,11 +183,12 @@ runs:
           mkdir "$seed"
           mv "$ws/.hirsel-pack.hpkg" "$seed/dep.hpkg"
           : > "$seed/seed.hirsel"
-          printf 'pkg_v1.Package(name: "local/store_seed", version: "0.0.0", min_hirsel: "0.5.0", charge: ChargeV1, sources: [("seed.hirsel", "seed")], dependencies: [("dep", Published(package: "%s", major: %s, root: "sha256:%s", locator: Archive("dep.hpkg"), authority: []))])\n' \
+          printf 'pkg_v1.Package(name: "local/store_seed", version: "0.0.0", min_hirsel: "%s", charge: ChargeV1, sources: [("seed.hirsel", "seed")], dependencies: [("dep", Published(package: "%s", major: %s, root: "sha256:%s", locator: Archive("dep.hpkg"), authority: []))])\n' \
+            "$(grep -oEm1 'min_hirsel: "[0-9.]+"' "$pkg/hirsel.hdata" | cut -d'"' -f2)" \
             "$id" "${BASH_REMATCH[2]}" "$root" > "$seed/hirsel.hdata"
           # The packed closure omits what it reaches through toolchain packages, so lock and vendor
           # read those from the store; Direct takes both paths only below its working directory.
-          (cd "$RUNNER_TEMP" && hirsel lock "${seed#"$RUNNER_TEMP"/}" --offline --package-store "${store#"$RUNNER_TEMP"/}" < /dev/null \
+          (cd "$RUNNER_TEMP" && hirsel lock "${seed#"$RUNNER_TEMP"/}" --package-store "${store#"$RUNNER_TEMP"/}" < /dev/null \
             && hirsel vendor "${seed#"$RUNNER_TEMP"/}" --output store --package-store "${store#"$RUNNER_TEMP"/}" < /dev/null)
           cp -R --update=none "$seed/store/." "$store/"
           # Record the checked source only after the closure has been admitted.
