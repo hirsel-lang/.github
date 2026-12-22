@@ -33,8 +33,10 @@ runs:
           printf 'path=%s\n' "$(realpath -e -- "$PACKAGE_STORE")" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        store=$RUNNER_TEMP/hirsel-packages
+        # The user package store: Direct writes packages only there or below its working directory.
+        store=${HIRSEL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hirsel}/packages
         mkdir -p "$store"
+        ln -sfn "$store" "$RUNNER_TEMP/hirsel-packages"
         work=$(mktemp -d "$RUNNER_TEMP/hirsel-deps.XXXXXXXX")
         root_field='root: "sha256:([0-9a-f]{64})",[[:space:]]*source: '
         git_binding='root: "sha256:([0-9a-f]{64})",[[:space:]]*locator: Git\([[:space:]]*url: "([^"]*)",[[:space:]]*rev: "([0-9a-f]{40}([0-9a-f]{24})?)",[[:space:]]*reference: (None|Some\("[^"]*"\)),[[:space:]]*dir: (None|Some\("([^"]*)"\)),?[[:space:]]*\)'
@@ -187,9 +189,9 @@ runs:
             "$(grep -oEm1 'min_hirsel: "[0-9.]+"' "$pkg/hirsel.hdata" | cut -d'"' -f2)" \
             "$id" "${BASH_REMATCH[2]}" "$root" > "$seed/hirsel.hdata"
           # The packed closure omits what it reaches through toolchain packages, so lock and vendor
-          # read those from the store; Direct takes both paths only below its working directory.
-          (cd "$RUNNER_TEMP" && hirsel lock "${seed#"$RUNNER_TEMP"/}" --package-store "${store#"$RUNNER_TEMP"/}" < /dev/null \
-            && hirsel vendor "${seed#"$RUNNER_TEMP"/}" --output store --package-store "${store#"$RUNNER_TEMP"/}" < /dev/null)
+          # read those from the store.
+          (cd "$RUNNER_TEMP" && hirsel lock "${seed#"$RUNNER_TEMP"/}" --package-store "$store" < /dev/null \
+            && hirsel vendor "${seed#"$RUNNER_TEMP"/}" --output store --package-store "$store" < /dev/null)
           cp -R --update=none "$seed/store/." "$store/"
           # Record the checked source only after the closure has been admitted.
           actual=${packed%%$'\n'*}
@@ -200,5 +202,9 @@ runs:
         store_bundled
         while IFS= read -r -d '' lock; do
           store_workspace "$(dirname "$lock")"
+          # Frozen commands open no archive, so store what the workspace binds from one.
+          if grep -q 'source: Archive(' "$lock"; then
+            (cd "$(dirname "$lock")" && hirsel fetch . --locked --package-store "$store" < /dev/null)
+          fi
         done < <(git ls-files -z -- 'hirsel.lock' '*/hirsel.lock')
         printf 'path=%s\n' "$store" >> "$GITHUB_OUTPUT"
