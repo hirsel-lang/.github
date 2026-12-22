@@ -6,8 +6,8 @@ name: Package laws
 # law suite with a pinned bootstrap seed. Each listed test instance
 # must execute fresh and pass, and each checked refusal case (tests.refusals) must refuse
 # where its expect line says. A refused, missing, shrunk, cached, unlisted, timed-out or
-# empty run fails the gate. On a schedule or a manual dispatch it also runs the caller's
-# long corpus lines under the same gate.
+# empty run fails the gate, and so does a test that `required` omits. On a schedule or a
+# manual dispatch it also runs the caller's long corpus lines under the same gate.
 
 on:
   workflow_call:
@@ -33,7 +33,9 @@ on:
       required:
         description: >-
           Full test definitions (package@major/module/name), one per line, that must each
-          execute and pass in the law run.
+          execute and pass in the law run. A test that runs without a line here fails the gate,
+          which prints the lines to add. Generated run_suites cases need no line when their
+          tests line has a floor.
         type: string
         default: ''
       floors:
@@ -49,7 +51,7 @@ on:
         type: string
         default: ''
       corpus-required:
-        description: Full test definitions, one per line, that must each execute and pass in the corpus run.
+        description: The same complete list for the corpus run.
         type: string
         default: ''
       corpus-floors:
@@ -232,7 +234,7 @@ jobs:
           SETUP: ${{ inputs.setup }}
         run: bash -euo pipefail -c "$SETUP"
       - name: Run the laws and require every listed instance to execute fresh and pass
-        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@0d870453f54f0e6771f08b55b3f9c76a2c257bbb
+        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@059a972f6111795de92531ccae4de6a7f4b60799
         with:
           tests: ${{ inputs.tests != '' && inputs.tests || inputs.paths }}
           label: laws
@@ -267,7 +269,7 @@ jobs:
           SETUP: ${{ inputs.setup }}
         run: bash -euo pipefail -c "$SETUP"
       - name: Run the corpus and require every listed instance to execute fresh and pass
-        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@0d870453f54f0e6771f08b55b3f9c76a2c257bbb
+        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@059a972f6111795de92531ccae4de6a7f4b60799
         with:
           tests: ${{ inputs.corpus }}
           label: corpus
