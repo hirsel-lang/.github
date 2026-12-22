@@ -42,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@44f282ebc75f674e00f5f2edb4c2807352dc24b4
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@5bd422b6b585aa3e370757a442eced5b22427598
         with:
           seed: ${{ inputs.seed }}
           sha256: ${{ inputs.seed-sha256 }}
