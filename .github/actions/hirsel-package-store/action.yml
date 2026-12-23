@@ -1,20 +1,13 @@
 name: Hirsel package store
 description: >-
-  Build the package store that Hirsel reads locked published libraries from. Hirsel never
-  fetches over the network, so this first stores every library bundled in the installed seed's
-  toolchain packages (which carry the Via and Store rows a toolchain package reaches, such as
-  s3 and aws_sigv4 through store@1), then downloads each locked registry release frame it still
-  lacks, and clones each locked Git source at its pinned revision and packs it with Hirsel,
-  refusing a root that differs from the lock. hirsel vendor verifies each packed closure into
-  the store. Each verified Git locator gets a commit record, including when two commits
-  pack to the same root and when a manifest binds by Git a root its lock reaches Via or in
-  the Store. Hirsel checks every root again when it reads one. Run it after
-  setup-hirsel-direct in the repository checkout.
+  Fill the package store with every library the repository's lock files name. hirsel fetch
+  reads each locked source, refuses one whose root differs from the lock, and changes no lock.
+  Run it after a setup action, in the repository checkout.
 inputs:
   package-store:
     description: >-
-      Repository-relative store the caller already vendored with hirsel vendor. Empty builds
-      a store from every hirsel.lock in the repository.
+      Repository-relative store the caller already vendored with hirsel vendor. Empty fills
+      one from every hirsel.lock in the repository.
     default: ""
 outputs:
   path:
@@ -23,13 +16,6 @@ outputs:
 runs:
   using: composite
   steps:
-    # The store script needs Bash 4 and GNU realpath and cp.
-    - if: runner.os == 'macOS'
-      shell: bash
-      run: |
-        set -euo pipefail
-        brew install --quiet bash coreutils zstd
-        printf '%s\n' "$(brew --prefix)/bin" "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
     - id: store
       shell: bash
       env:
@@ -37,181 +23,15 @@ runs:
       run: |
         set -euo pipefail
         if [[ -n "$PACKAGE_STORE" ]]; then
-          printf 'path=%s\n' "$(realpath -e -- "$PACKAGE_STORE")" >> "$GITHUB_OUTPUT"
+          printf 'path=%s\n' "$(cd -- "$PACKAGE_STORE" && pwd -P)" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        # The user package store: Hirsel writes packages only there or below its working directory.
+        # Hirsel writes packages only to the user package store or below its working directory.
         store=${HIRSEL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hirsel}/packages
         mkdir -p "$store"
         ln -sfn "$store" "$RUNNER_TEMP/hirsel-packages"
-        work=$(mktemp -d "$RUNNER_TEMP/hirsel-deps.XXXXXXXX")
-        root_field='root: "sha256:([0-9a-f]{64})",[[:space:]]*source: '
-        git_binding='root: "sha256:([0-9a-f]{64})",[[:space:]]*locator: Git\([[:space:]]*url: "([^"]*)",[[:space:]]*rev: "([0-9a-f]{40}([0-9a-f]{24})?)",[[:space:]]*reference: (None|Some\("[^"]*"\)),[[:space:]]*dir: (None|Some\("([^"]*)"\)),?[[:space:]]*\)'
-
-        # Lock rows matching an extended regex, one per line, rewritten by a sed expression.
-        lock_rows() {
-          tr '\n' ' ' < "$1" | { grep -oE "$2" || true; } | sed -E "$3"
-        }
-
-        # Store one release frame from a registry origin; a release it lacks is skipped.
-        fetch_release() {
-          local root=$1 origin=$2 entry=$store/${1:0:2}/${1:2}
-          [[ ! -e "$entry" ]] || return 0
-          curl --proto '=https' --tlsv1.2 --retry 2 -fsSL "$origin/c/$root.zst" -o "$work/frame" 2> /dev/null || return 0
-          mkdir -p "${entry%/*}"
-          zstd -dcq "$work/frame" > "$entry.partial"
-          mv "$entry.partial" "$entry"
-        }
-
-        # Store every library in the seed's bundled toolchain closures. A closure is HIRSCLOS,
-        # version 1, the head's kind and digest, a ULEB128 entry count, then per entry its kind
-        # (6 library, 12 docs), digest, ULEB128 length and one zstd frame of the stored content.
-        # The head is the bare-named toolchain package itself, which no lock row names.
-        store_bundled() {
-          local seed frames frame root entry
-          seed=$(dirname "$(realpath -e "$(command -v hirsel)")")/core-packages
-          [[ -d "$seed" ]] || return 0
-          frames=$work/bundled
-          mkdir -p "$frames"
-          python3 -I - "$seed" "$frames" <<'PY'
-        import pathlib, sys
-        def uleb(b, i):
-            n = s = 0
-            while True:
-                x = b[i]; i += 1; n |= (x & 127) << s; s += 7
-                if x < 128:
-                    return n, i
-        for p in sorted(pathlib.Path(sys.argv[1]).glob("*.hpkg")):
-            b = p.read_bytes()
-            if b[:8] != b"HIRSCLOS" or b[8] != 1 or b[9] != 6:
-                sys.exit(f"{p.name}: not a version 1 library closure")
-            head, (count, i) = b[10:42], uleb(b, 42)
-            for _ in range(count):
-                kind, digest = b[i], b[i + 1:i + 33]
-                size, i = uleb(b, i + 33)
-                if kind == 6 and digest != head:
-                    pathlib.Path(sys.argv[2], digest.hex()).write_bytes(b[i:i + size])
-                i += size
-            if i != len(b):
-                sys.exit(f"{p.name}: trailing bytes at {i}")
-        PY
-          for frame in "$frames"/*; do
-            [[ -e "$frame" ]] || continue
-            root=${frame##*/} entry=$store/${root:0:2}/${root:2}
-            [[ ! -e "$entry" ]] || continue
-            mkdir -p "${entry%/*}"
-            zstd -dcq "$frame" > "$entry.partial"
-            mv "$entry.partial" "$entry"
-          done
-        }
-
-        # Store every published library the workspace rooted at $1 locks.
-        store_workspace() {
-          local lock=$1/hirsel.lock rows row root origin url rev dir
-          local -a origins=()
-          mapfile -t rows < <(lock_rows "$lock" "${root_field}Registry\(\"[^\"]*\"\)" \
-            "s/^${root_field}Registry\(\"([^\"]*)\"\)$/\\1 \\2/")
-          for row in "${rows[@]}"; do
-            read -r root origin <<< "$row"
-            fetch_release "$root" "$origin"
-            [[ " ${origins[*]} " == *" $origin "* ]] || origins+=("$origin")
-          done
-          # A library reached through a registry release's bindings that the seed does not bundle
-          # is a release of that origin.
-          if ((${#origins[@]})); then
-            while read -r root; do
-              for origin in "${origins[@]}"; do fetch_release "$root" "$origin"; done
-            done < <(lock_rows "$lock" "${root_field}(Via|Store)\b" "s/^${root_field}.*$/\\1/")
-          fi
-          mapfile -t rows < <(lock_rows "$lock" \
-            "${root_field}Git\(url: \"[^\"]*\", rev: \"[0-9a-f]{40}([0-9a-f]{24})?\"(, dir: Some\(\"[^\"]*\"\))?\)" \
-            "s/^${root_field}Git\(url: \"([^\"]*)\", rev: \"([0-9a-f]{40}([0-9a-f]{24})?)\"(, dir: Some\(\"([^\"]*)\"\))?\)$/\\1 \\2 \\3 \\6/")
-          for row in "${rows[@]}"; do
-            read -r root url rev dir <<< "$row"
-            store_git "$root" "$url" "$rev" "$dir"
-          done
-          # A manifest can bind by Git a root its lock reaches Via or in the Store. Hirsel still
-          # wants that commit's record, so the source must pack to the root here too.
-          local member owner linked=" "
-          local -a members=()
-          while read -r root; do linked+="$root "; done < <(lock_rows "$lock" "${root_field}(Via|Store)\b" "s/^${root_field}.*$/\\1/")
-          mapfile -d '' -t members < <(cd "$1" && git ls-files -z -- hirsel.hdata '*/hirsel.hdata')
-          for member in "${members[@]}"; do
-            member=$1/$member
-            owner=$(dirname "$member")
-            while [[ ! -f "$owner/hirsel.lock" && "$owner" != "$1" ]]; do owner=$(dirname "$owner"); done
-            [[ "$owner" == "$1" ]] || continue
-            mapfile -t rows < <(lock_rows "$member" "$git_binding" "s/^$git_binding\$/\\1 \\2 \\3 \\7/")
-            for row in "${rows[@]}"; do
-              read -r root url rev dir <<< "$row"
-              [[ "$linked" != *" $root "* ]] || store_git "$root" "$url" "$rev" "$dir"
-            done
-          done
-        }
-
-        # Pack one locked Git source with Hirsel after storing its own dependencies, then let
-        # hirsel lock and hirsel vendor admit its closure through a package that depends on it.
-        store_git() {
-          local root=$1 url=$2 rev=$3 dir=$4 src pkg ws packed id seed key actual format=sha1
-          if [[ ! -x "$work/record" ]]; then
-            cp -R "$GITHUB_ACTION_PATH/record" "$work/tool"
-            (cd "$work" && hirsel build tool --frozen -o record < /dev/null)
-          fi
-          key=$(cd "$store" && "$work/record" "$url" "$rev" "$dir")
-          src=$work/git-$key
-          if [[ -f "$src/.git/admitted" ]]; then
-            [[ $(< "$src/.git/admitted") == "$root" ]] || { echo "::error::Conflicting roots for $url@$rev/$dir"; exit 1; }
-            return 0
-          fi
-          [[ ! -d "$src" ]] || { echo "::error::Cyclic Git dependency $url@$rev/$dir"; exit 1; }
-          [[ ${#rev} != 64 ]] || format=sha256
-          git init -q --object-format="$format" "$src"
-          git -C "$src" fetch -q --depth 1 --no-tags -- "$url" "$rev" < /dev/null
-          [[ $(git -C "$src" rev-parse --verify 'FETCH_HEAD^{commit}') == "$rev" ]]
-          # The snapshot is raw blob content, including text and LFS pointers.
-          printf '%s\n' '* -text -crlf -ident -filter !working-tree-encoding' > "$src/.git/info/attributes"
-          git -C "$src" checkout -q --detach "$rev"
-          pkg=$src${dir:+/$dir}
-          # Hirsel selects a package from its workspace root: the nearest directory with a lock.
-          ws=$pkg
-          while [[ ! -f "$ws/hirsel.lock" && "$ws" != "$src" ]]; do ws=$(dirname "$ws"); done
-          [[ ! -f "$ws/hirsel.lock" ]] || store_workspace "$ws"
-          if ! packed=$(cd "$ws" && hirsel pack "$(realpath -m --relative-to="$ws" "$pkg")" --locked \
-            --package-store "$store" -o .hirsel-pack.hpkg < /dev/null); then
-            echo "::error::Hirsel cannot pack the locked source $url@$rev${dir:+ ($dir)}; lock a revision this seed reads"
-            exit 1
-          fi
-          # hirsel pack prints its head first, then the rest of the closure.
-          local pinned="^([^@ ]+)@([0-9]+) [^ ]+ sha256:$root\$"
-          if [[ ! "${packed%%$'\n'*}" =~ $pinned ]]; then
-            echo "::error::$url@$rev${dir:+ ($dir)} packs as '${packed%%$'\n'*}', but the lock pins sha256:$root"
-            exit 1
-          fi
-          id=${BASH_REMATCH[1]}
-          seed=$work/seed-$key
-          mkdir "$seed"
-          mv "$ws/.hirsel-pack.hpkg" "$seed/dep.hpkg"
-          : > "$seed/seed.hirsel"
-          printf 'pkg_v1.Package(name: "local/store_seed", version: "0.0.0", min_hirsel: "%s", charge: ChargeV1, sources: [("seed.hirsel", "seed")], dependencies: [("dep", Published(package: "%s", major: %s, root: "sha256:%s", locator: Archive("dep.hpkg"), authority: []))])\n' \
-            "$(grep -oEm1 'min_hirsel: "[0-9.]+"' "$pkg/hirsel.hdata" | cut -d'"' -f2)" \
-            "$id" "${BASH_REMATCH[2]}" "$root" > "$seed/hirsel.hdata"
-          # The packed closure omits what it reaches through toolchain packages, so lock and vendor
-          # read those from the store.
-          (cd "$RUNNER_TEMP" && hirsel lock "${seed#"$RUNNER_TEMP"/}" --package-store "$store" < /dev/null \
-            && hirsel vendor "${seed#"$RUNNER_TEMP"/}" --output store --package-store "$store" < /dev/null)
-          cp -R --update=none "$seed/store/." "$store/"
-          # Record the checked source only after the closure has been admitted.
-          actual=${packed%%$'\n'*}
-          (cd "$store" && "$work/record" "$url" "$rev" "$dir" "$root" "${actual##*sha256:}" > /dev/null)
-          printf '%s\n' "$root" > "$src/.git/admitted"
-        }
-
-        store_bundled
+        git ls-files -z -- 'hirsel.lock' '*/hirsel.lock' > "$RUNNER_TEMP/hirsel-locks"
         while IFS= read -r -d '' lock; do
-          store_workspace "$(dirname "$lock")"
-          # Frozen commands open no archive, so store what the workspace binds from one.
-          if grep -q 'source: Archive(' "$lock"; then
-            (cd "$(dirname "$lock")" && hirsel fetch . --locked --package-store "$store" < /dev/null)
-          fi
-        done < <(git ls-files -z -- 'hirsel.lock' '*/hirsel.lock')
+          hirsel fetch "$(dirname "$lock")" --locked --package-store "$store" < /dev/null
+        done < "$RUNNER_TEMP/hirsel-locks"
         printf 'path=%s\n' "$store" >> "$GITHUB_OUTPUT"
