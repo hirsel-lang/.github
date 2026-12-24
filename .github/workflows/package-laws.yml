@@ -153,7 +153,7 @@ jobs:
   add:
     needs: validate
     if: inputs.add-paths != ''
-    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@d16af59ed6f08c241864a0a9014570e1cc0c5eb6
+    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@632e8dfb1c24f22f943f4a6f9daff07f462aa4e1
     with:
       package-paths: ${{ inputs.add-paths }}
       package-allow: ${{ inputs.allow }}
@@ -225,7 +225,7 @@ jobs:
           SETUP: ${{ inputs.setup }}
         run: bash -euo pipefail -c "$SETUP"
       - name: Run the laws and require every listed instance to execute fresh and pass
-        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@0e2553c7193b92b2843c71e347772c3b23c29ae7
+        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@632e8dfb1c24f22f943f4a6f9daff07f462aa4e1
         with:
           tests: ${{ inputs.tests != '' && inputs.tests || inputs.paths }}
           label: laws
@@ -260,7 +260,7 @@ jobs:
           SETUP: ${{ inputs.setup }}
         run: bash -euo pipefail -c "$SETUP"
       - name: Run the corpus and require every listed instance to execute fresh and pass
-        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@0e2553c7193b92b2843c71e347772c3b23c29ae7
+        uses: hirsel-lang/.github/.github/actions/hirsel-laws-gate@632e8dfb1c24f22f943f4a6f9daff07f462aa4e1
         with:
           tests: ${{ inputs.corpus }}
           label: corpus
