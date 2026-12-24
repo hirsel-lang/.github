@@ -188,7 +188,8 @@ jobs:
             [[ -n "${package// }" ]] || continue
             echo "::group::$package"
             hirsel fmt --check "$package"
-            hirsel check "$package" --frozen --package-store "$PACKAGE_STORE"
+            # From the root, hirsel check refuses a package that the root manifest does not list.
+            (cd "$package" && hirsel check . --frozen --package-store "$PACKAGE_STORE")
             hirsel audit "$package" --frozen --package-store "$PACKAGE_STORE"
             echo "::endgroup::"
           done <<< "$PACKAGE_PATHS"
