@@ -2,8 +2,8 @@ name: Set up Hirsel from GitHub Releases
 description: Install a checksum-pinned Linux release published on GitHub.
 inputs:
   version:
-    description: Qualified release tag to install; empty selects the newest qualified release.
-    default: ""
+    description: Qualified release tag to install, such as v0.5.2-pre.
+    required: true
   fixtures:
     description: Install the matching release fixture runner.
     default: "false"
@@ -20,7 +20,7 @@ runs:
         INSTALL_FIXTURES: ${{ inputs.fixtures }}
         HIRSEL_RELEASE: ${{ inputs.version }}
       run: |
-        version=${HIRSEL_RELEASE:-v0.5.2-pre}
+        version=$HIRSEL_RELEASE
         case "$version:$(uname -s):$(uname -m)" in
           v0.5.2-pre:Linux:x86_64)
             host=x86_64-unknown-linux-gnu

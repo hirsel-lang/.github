@@ -61,20 +61,14 @@ jobs:
           result=0
           while IFS= read -r package; do
             [[ -n "${package// }" ]] || continue
-            # Hirsel selects a package from its workspace root: the nearest directory with a lock.
-            workspace=$package
-            while [[ ! -f "$workspace/hirsel.lock" && "$workspace" != . ]]; do
-              workspace=$(dirname "$workspace")
-            done
-            member=$(realpath -m --relative-to="$workspace" "$package")
             args=(package.hpkg --package-store "$PACKAGE_STORE")
             allow=$(jq -r --arg path "$package" '.[$path] // empty' <<< "$PACKAGE_ALLOW")
             [[ -z "$allow" ]] || args+=(--allow "$allow")
             scratch=$(mktemp -d "$RUNNER_TEMP/hirsel-consumer.XXXXXXXX")
             echo "::group::$package at $GITHUB_SHA"
-            if ! (cd "$workspace" && hirsel pack "$member" --frozen --package-store "$PACKAGE_STORE" -o .hirsel-add.hpkg) \
+            if ! hirsel pack "$package" --frozen --package-store "$PACKAGE_STORE" -o .hirsel-add.hpkg \
               || ! (cd "$scratch" && hirsel new consumer) \
-              || ! mv "$repo/$workspace/.hirsel-add.hpkg" "$scratch/consumer/package.hpkg" \
+              || ! mv "$repo/.hirsel-add.hpkg" "$scratch/consumer/package.hpkg" \
               || ! (cd "$scratch/consumer" && hirsel add "${args[@]}" < /dev/null \
                 && hirsel lock . --package-store "$PACKAGE_STORE" \
                 && hirsel check . --frozen --package-store "$PACKAGE_STORE"); then
@@ -82,6 +76,6 @@ jobs:
               result=1
             fi
             echo "::endgroup::"
-            rm -rf "$scratch" "$repo/$workspace/.hirsel-add.hpkg"
+            rm -rf "$scratch" "$repo/.hirsel-add.hpkg"
           done <<< "$PACKAGE_PATHS"
           exit "$result"

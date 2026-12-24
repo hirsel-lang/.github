@@ -54,8 +54,10 @@ runs:
         cp -R "$GITHUB_ACTION_PATH/gate" "$work/gate"
         mkdir "$work/gate/out"
         image=$(realpath "$(command -v hirsel)")
-        printf 'exec_v1.Policy(profiles: [("hirsel", Profile(image: "%s", argv0: "hirsel", args: [[Rest]], env: [("PATH", Fixed("/usr/bin:/bin")), ("HOME", Fixed("%s")), ("HIRSEL_MAX_JOBS", Fixed("2"))], dirs: [("repo", "%s")]))])\n' \
-          "$image" "$HOME" "$repo" > "$work/gate/exec.hdata"
+        # jq quotes each value: HDATA reads a JSON string with the same escapes for a quote and a backslash.
+        jq -nr --arg image "$image" --arg home "$HOME" --arg repo "$repo" \
+          '"exec_v1.Policy(profiles: [(\"hirsel\", Profile(image: \($image | tojson), argv0: \"hirsel\", args: [[Rest]], env: [(\"PATH\", Fixed(\"/usr/bin:/bin\")), (\"HOME\", Fixed(\($home | tojson))), (\"HIRSEL_MAX_JOBS\", Fixed(\"2\"))], dirs: [(\"repo\", \($repo | tojson))]))])"' \
+          > "$work/gate/exec.hdata"
         status=0
         (cd "$work/gate" && hirsel run . --frozen --grant Stdout --grant Stderr --grant Tasks \
           --grant "Exec=exec.hdata hirsel" --dir out -- \

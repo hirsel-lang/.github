@@ -184,21 +184,12 @@ jobs:
           PACKAGE_STORE: ${{ steps.store.outputs.path }}
         run: |
           set -euo pipefail
-          # Hirsel selects a package from its workspace root: the nearest directory with a lock.
           while IFS= read -r package; do
             [[ -n "${package// }" ]] || continue
             echo "::group::$package"
-            workspace=$package
-            while [[ ! -f "$workspace/hirsel.lock" && "$workspace" != . ]]; do
-              workspace=$(dirname "$workspace")
-            done
-            member=$(realpath -m --relative-to="$workspace" "$package")
-            (
-              cd "$workspace"
-              hirsel fmt --check "$member"
-              hirsel check "$member" --frozen --package-store "$PACKAGE_STORE"
-              hirsel audit "$member" --frozen --package-store "$PACKAGE_STORE"
-            )
+            hirsel fmt --check "$package"
+            hirsel check "$package" --frozen --package-store "$PACKAGE_STORE"
+            hirsel audit "$package" --frozen --package-store "$PACKAGE_STORE"
             echo "::endgroup::"
           done <<< "$PACKAGE_PATHS"
       - name: Run the repository's extra checks
