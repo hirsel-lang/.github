@@ -59,6 +59,14 @@ jobs:
           set -euo pipefail
           repo=$PWD
           result=0
+          # A new project asks for the oldest Hirsel its toolchain writes. Raise that to what the package asks for.
+          need() {
+            local low='s/^ *min_hirsel: "([0-9.]+)",$/\1/p' package project
+            package=$(sed -nE "$low" "$1" | head -n 1)
+            project=$(sed -nE "$low" "$2" | head -n 1)
+            package=$(printf '%s\n' "$package" "$project" | sort -V | tail -n 1)
+            sed -i -E "s/^( *min_hirsel: \")[0-9.]+/\1$package/" "$2"
+          }
           while IFS= read -r package; do
             [[ -n "${package// }" ]] || continue
             args=(package.hpkg --package-store "$PACKAGE_STORE")
@@ -68,6 +76,7 @@ jobs:
             echo "::group::$package at $GITHUB_SHA"
             if ! hirsel pack "$package" --frozen --package-store "$PACKAGE_STORE" -o .hirsel-add.hpkg \
               || ! (cd "$scratch" && hirsel new consumer) \
+              || ! need "$repo/$package/hirsel.hdata" "$scratch/consumer/hirsel.hdata" \
               || ! mv "$repo/.hirsel-add.hpkg" "$scratch/consumer/package.hpkg" \
               || ! (cd "$scratch/consumer" && hirsel add "${args[@]}" < /dev/null \
                 && hirsel lock . --package-store "$PACKAGE_STORE" \
