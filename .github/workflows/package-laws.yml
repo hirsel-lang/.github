@@ -153,7 +153,7 @@ jobs:
   add:
     needs: validate
     if: inputs.add-paths != ''
-    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@632e8dfb1c24f22f943f4a6f9daff07f462aa4e1
+    uses: hirsel-lang/.github/.github/workflows/released-toolchain.yml@4e6897dea114bd0dfe428850387927c7802daf51
     with:
       package-paths: ${{ inputs.add-paths }}
       package-allow: ${{ inputs.allow }}
