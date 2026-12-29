@@ -1,0 +1,243 @@
+name: Publish packages
+
+# Shared publishing workflow for hirsel-lang library repositories.
+# Callers invoke this from their checks workflow with `needs:` on the checks job(s) and
+# `if: github.event_name == 'push' && github.ref == 'refs/heads/main'`.
+# Only packages whose manifest version is not yet in the registry are published, in
+# dependency-first order. A push with no new version succeeds without publishing; changed
+# content under an already-published version emits a notice and does not fail the push.
+
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: Package directories to publish, one per line. Use . for the repository root.
+        type: string
+        default: '.'
+      package-store:
+        description: >-
+          Repository-relative package store holding the locked dependencies (from hirsel vendor).
+          Empty fills one from every hirsel.lock in the repository.
+        type: string
+        default: ''
+      environment:
+        description: GitHub deployment environment name for the publishing job.
+        type: string
+        default: release
+      seed:
+        description: Optional bootstrap seed release tag override. Empty uses HIRSEL_PUBLISH_SEED below.
+        type: string
+        default: ''
+      seed-sha256:
+        description: SHA-256 of the seed archive override, required when seed is set.
+        type: string
+        default: ''
+      dry-run:
+        description: Plan releases with hirsel publish --dry-run without requesting OIDC tokens or uploading.
+        type: boolean
+        default: false
+
+# Update the publishing seed and registry route in this single block before enabling callers.
+# HIRSEL_REGISTRY_LEGAL_KEY is the base64-encoded 32-byte Ed25519 legal public key.
+env:
+  HIRSEL_PUBLISH_SEED: ''
+  HIRSEL_PUBLISH_SEED_SHA256: ''
+  HIRSEL_REGISTRY_ORIGIN: 'https://pkg.hirsel.ai'
+  HIRSEL_REGISTRY_RELEASE_KEY: ''
+  HIRSEL_REGISTRY_STATUS_KEY: ''
+  HIRSEL_REGISTRY_LEGAL_KEY: ''
+
+permissions: {}
+
+jobs:
+  publish:
+    name: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: publish-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Validate trigger, seed, and registry configuration
+        id: config
+        env:
+          INPUT_SEED: ${{ inputs.seed }}
+          INPUT_SEED_SHA256: ${{ inputs.seed-sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Publishing requires refs/heads/main (got $GITHUB_REF)." >&2
+            exit 1
+          fi
+          case "$GITHUB_EVENT_NAME" in
+            push | workflow_dispatch) ;;
+            *)
+              echo "::error::Publishing requires push or workflow_dispatch (got $GITHUB_EVENT_NAME)." >&2
+              exit 1
+              ;;
+          esac
+          if [[ -n "$INPUT_SEED" ]]; then
+            seed=$INPUT_SEED
+            sha256=$INPUT_SEED_SHA256
+          else
+            seed=$HIRSEL_PUBLISH_SEED
+            sha256=$HIRSEL_PUBLISH_SEED_SHA256
+          fi
+          if [[ -z "$seed" || ! "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Set HIRSEL_PUBLISH_SEED and HIRSEL_PUBLISH_SEED_SHA256 in publish.yml (or pass seed and seed-sha256)." >&2
+            exit 1
+          fi
+          for var in HIRSEL_REGISTRY_ORIGIN HIRSEL_REGISTRY_RELEASE_KEY HIRSEL_REGISTRY_STATUS_KEY HIRSEL_REGISTRY_LEGAL_KEY; do
+            if [[ -z "${!var:-}" ]]; then
+              echo "::error::Set $var in publish.yml before publishing." >&2
+              exit 1
+            fi
+          done
+          {
+            printf 'seed=%s\n' "$seed"
+            printf 'sha256=%s\n' "$sha256"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@0abed190fea63bee3984ef1be3fa6f0f78a05060
+        with:
+          seed: ${{ steps.config.outputs.seed }}
+          sha256: ${{ steps.config.outputs.sha256 }}
+
+      - name: Configure the registry route
+        run: |
+          set -euo pipefail
+          xdg="$RUNNER_TEMP/xdg-config"
+          mkdir -p "$xdg/hirsel"
+          jq -nr \
+            --arg origin "$HIRSEL_REGISTRY_ORIGIN" \
+            --arg release_key "$HIRSEL_REGISTRY_RELEASE_KEY" \
+            --arg status_key "$HIRSEL_REGISTRY_STATUS_KEY" \
+            --arg legal_key "$HIRSEL_REGISTRY_LEGAL_KEY" \
+            '"user_v1.Config(\n    routes: [\n        Route(\n            prefix: Global,\n            url: \($origin | tojson),\n            release_key: \($release_key | tojson),\n            status_key: \($status_key | tojson),\n            legal_key: \($legal_key | tojson),\n            quorum: Preview,\n        ),\n    ],\n)"' \
+            > "$xdg/hirsel/config.hdata"
+          printf 'XDG_CONFIG_HOME=%s\n' "$xdg" >> "$GITHUB_ENV"
+
+      - id: store
+        uses: hirsel-lang/.github/.github/actions/hirsel-package-store@52bf2fd46775d63b5234a22fddcf1b3573725ce9
+        with:
+          package-store: ${{ inputs.package-store }}
+
+      - name: Publish new package versions in dependency order
+        env:
+          PACKAGES: ${{ inputs.packages }}
+          PACKAGE_STORE: ${{ steps.store.outputs.path }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/hirsel-publish.XXXXXXXX")
+          probe=".hirsel-publish-plan.hpkg"
+          trap 'rm -rf "$work" "$probe"' EXIT
+
+          # Pack each configured package locally from the repository root so workspace locks
+          # and sibling Path dependencies resolve, and read its identity, version, root, and closure.
+          : > "$work/raw.jsonl"
+          count=0
+          while IFS= read -r raw_dir; do
+            dir=$(printf '%s' "$raw_dir" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+            [[ -n "$dir" ]] || continue
+            dir=${dir#./}
+            dir=${dir%/}
+            [[ -n "$dir" ]] || dir=.
+            count=$((count + 1))
+            rm -f "$probe"
+            hirsel pack "$dir" --frozen --package-store "$PACKAGE_STORE" -o "$probe" --json > "$work/pack.json"
+            rm -f "$probe"
+            jq -ce --arg dir "$dir" '
+              .result.head as $h
+              | ($h.id | sub("@[0-9]+$"; "")) as $name
+              | ($name | sub("/[^/]+$"; "")) as $scope
+              | {
+                  dir: $dir,
+                  id: $h.id,
+                  name: $name,
+                  scope: $scope,
+                  version: $h.version,
+                  root: $h.root,
+                  deps: ([.result.entries[].id | select(. != $h.id)] | unique)
+                }
+            ' "$work/pack.json" >> "$work/raw.jsonl"
+          done <<< "$PACKAGES"
+
+          if [[ "$count" -eq 0 ]]; then
+            echo "::error::packages input must name at least one package directory." >&2
+            exit 1
+          fi
+
+          # Topologically sort selected packages dependencies-first, preserving input order on ties.
+          jq -se '
+            . as $all
+            | [.[].id] as $ids
+            | {
+                rem: ($all | map(. + {internal: [.deps[] | select(. as $d | $ids | index($d))]})),
+                done: [],
+                out: []
+              }
+            | until((.rem | length) == 0;
+                (.done) as $done
+                | ([.rem | to_entries[] | select((.value.internal - $done) | length == 0) | .key][0]) as $idx
+                | if $idx == null then
+                    error("dependency cycle among packages to publish")
+                  else
+                    .rem[$idx] as $next
+                    | .done += [$next.id]
+                    | .out += [$next | del(.internal)]
+                    | .rem = (.rem[0:$idx] + .rem[$idx+1:])
+                  end
+              )
+            | .out
+          ' "$work/raw.jsonl" > "$work/ordered.json"
+
+          # Query the verified release log once per distinct scope.
+          printf '{}\n' > "$work/published.json"
+          while IFS= read -r scope; do
+            [[ -n "$scope" ]] || continue
+            hirsel registry scope "$scope" --json > "$work/scope.json"
+            jq -s '
+              .[0] + (
+                [.[1].result.packages[] | {key: "\(.name)|\(.version)", value: .root}]
+                | from_entries
+              )
+            ' "$work/published.json" "$work/scope.json" > "$work/published.next.json"
+            mv "$work/published.next.json" "$work/published.json"
+          done < <(jq -r '[.[].scope] | unique[]' "$work/ordered.json")
+
+          published=0
+          unchanged=0
+          changed_existing=0
+          while IFS=$'\t' read -r dir name version local_root; do
+            key="$name|$version"
+            reg_root=$(jq -r --arg k "$key" '.[$k] // empty' "$work/published.json")
+            if [[ -z "$reg_root" ]]; then
+              echo "::group::Publish $name $version ($dir)"
+              args=(publish "$dir" --ci --source-commit "$GITHUB_SHA" --package-store "$PACKAGE_STORE" --json)
+              if [[ "$DRY_RUN" == "true" ]]; then
+                args+=(--dry-run)
+              fi
+              hirsel "${args[@]}"
+              echo "::endgroup::"
+              published=$((published + 1))
+            elif [[ "$reg_root" == "$local_root" ]]; then
+              echo "Unchanged: $name $version ($local_root)"
+              unchanged=$((unchanged + 1))
+            else
+              manifest="$dir/hirsel.hdata"
+              [[ "$dir" == "." ]] && manifest="hirsel.hdata"
+              echo "::notice file=$manifest::$name $version is already published ($reg_root), but this commit has different content ($local_root); bump version to publish."
+              changed_existing=$((changed_existing + 1))
+            fi
+          done < <(jq -r '.[] | [.dir, .name, .version, .root] | @tsv' "$work/ordered.json")
+
+          echo "Summary: published=$published unchanged=$unchanged changed_under_existing_version=$changed_existing"
