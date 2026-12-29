@@ -20,32 +20,15 @@ on:
           Empty fills one from every hirsel.lock in the repository.
         type: string
         default: ''
-      environment:
-        description: GitHub deployment environment name for the publishing job.
-        type: string
-        default: release
-      seed:
-        description: Optional bootstrap seed release tag override. Empty uses HIRSEL_PUBLISH_SEED below.
-        type: string
-        default: ''
-      seed-sha256:
-        description: SHA-256 of the seed archive override, required when seed is set.
-        type: string
-        default: ''
       dry-run:
         description: Plan releases with hirsel publish --dry-run without requesting OIDC tokens or uploading.
         type: boolean
         default: false
 
-# Update the publishing seed and registry route in this single block before enabling callers.
-# HIRSEL_REGISTRY_LEGAL_KEY is the base64-encoded 32-byte Ed25519 legal public key.
+# The seed every library publishes with. Callers use this workflow at main, so this is the only place to change.
 env:
   HIRSEL_PUBLISH_SEED: ''
   HIRSEL_PUBLISH_SEED_SHA256: ''
-  HIRSEL_REGISTRY_ORIGIN: 'https://pkg.hirsel.ai'
-  HIRSEL_REGISTRY_RELEASE_KEY: ''
-  HIRSEL_REGISTRY_STATUS_KEY: ''
-  HIRSEL_REGISTRY_LEGAL_KEY: ''
 
 permissions: {}
 
@@ -54,7 +37,7 @@ jobs:
     name: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: ${{ inputs.environment }}
+    environment: release
     permissions:
       contents: read
       id-token: write
@@ -62,11 +45,7 @@ jobs:
       group: publish-${{ github.repository }}
       cancel-in-progress: false
     steps:
-      - name: Validate trigger, seed, and registry configuration
-        id: config
-        env:
-          INPUT_SEED: ${{ inputs.seed }}
-          INPUT_SEED_SHA256: ${{ inputs.seed-sha256 }}
+      - name: Check the trigger and the seed
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
@@ -80,27 +59,10 @@ jobs:
               exit 1
               ;;
           esac
-          if [[ -n "$INPUT_SEED" ]]; then
-            seed=$INPUT_SEED
-            sha256=$INPUT_SEED_SHA256
-          else
-            seed=$HIRSEL_PUBLISH_SEED
-            sha256=$HIRSEL_PUBLISH_SEED_SHA256
-          fi
-          if [[ -z "$seed" || ! "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::Set HIRSEL_PUBLISH_SEED and HIRSEL_PUBLISH_SEED_SHA256 in publish.yml (or pass seed and seed-sha256)." >&2
+          if [[ -z "$HIRSEL_PUBLISH_SEED" || ! "$HIRSEL_PUBLISH_SEED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Set HIRSEL_PUBLISH_SEED and HIRSEL_PUBLISH_SEED_SHA256 in publish.yml." >&2
             exit 1
           fi
-          for var in HIRSEL_REGISTRY_ORIGIN HIRSEL_REGISTRY_RELEASE_KEY HIRSEL_REGISTRY_STATUS_KEY HIRSEL_REGISTRY_LEGAL_KEY; do
-            if [[ -z "${!var:-}" ]]; then
-              echo "::error::Set $var in publish.yml before publishing." >&2
-              exit 1
-            fi
-          done
-          {
-            printf 'seed=%s\n' "$seed"
-            printf 'sha256=%s\n' "$sha256"
-          } >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         with:
@@ -108,22 +70,8 @@ jobs:
 
       - uses: hirsel-lang/.github/.github/actions/setup-hirsel-direct@0abed190fea63bee3984ef1be3fa6f0f78a05060
         with:
-          seed: ${{ steps.config.outputs.seed }}
-          sha256: ${{ steps.config.outputs.sha256 }}
-
-      - name: Configure the registry route
-        run: |
-          set -euo pipefail
-          xdg="$RUNNER_TEMP/xdg-config"
-          mkdir -p "$xdg/hirsel"
-          jq -nr \
-            --arg origin "$HIRSEL_REGISTRY_ORIGIN" \
-            --arg release_key "$HIRSEL_REGISTRY_RELEASE_KEY" \
-            --arg status_key "$HIRSEL_REGISTRY_STATUS_KEY" \
-            --arg legal_key "$HIRSEL_REGISTRY_LEGAL_KEY" \
-            '"user_v1.Config(\n    routes: [\n        Route(\n            prefix: Global,\n            url: \($origin | tojson),\n            release_key: \($release_key | tojson),\n            status_key: \($status_key | tojson),\n            legal_key: \($legal_key | tojson),\n            quorum: Preview,\n        ),\n    ],\n)"' \
-            > "$xdg/hirsel/config.hdata"
-          printf 'XDG_CONFIG_HOME=%s\n' "$xdg" >> "$GITHUB_ENV"
+          seed: ${{ env.HIRSEL_PUBLISH_SEED }}
+          sha256: ${{ env.HIRSEL_PUBLISH_SEED_SHA256 }}
 
       - id: store
         uses: hirsel-lang/.github/.github/actions/hirsel-package-store@52bf2fd46775d63b5234a22fddcf1b3573725ce9
