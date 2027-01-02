@@ -33,7 +33,7 @@ pub fn main(
     tasks: Tasks,
     x: Exec,
     dir: Dir,
-) -> Result[(), Exit] waits {
+) -> Result[(), Exit] {
     let h = Host(out: out, err: err, tasks: tasks, programs: x, dir: dir)
     let mut argv: List[String] = list.new()
     for i in 0u64 .. args.len(a) {
@@ -87,13 +87,13 @@ fn options(argv: List[String]) -> Result[Options, String] {
     Ok(take o)
 }
 
-fn say(h: Host, line: String) -> Result[(), String] waits {
+fn say(h: Host, line: String) -> Result[(), String] {
     let _ = stdout.write(h.out, "\(line)\n") ?=> |_| "cannot write stdout"
     Ok(())
 }
 
 /// Runs the pinned hirsel in the checkout and returns its exit status and stdout.
-fn hirsel(h: Host, argv: List[String]) -> Result[(i64, String), String] waits {
+fn hirsel(h: Host, argv: List[String]) -> Result[(i64, String), String] {
     let mut words: List[Bytes] = list.new()
     for arg in argv {
         list.push(mut words, string.into_bytes(clone(arg)))
@@ -119,7 +119,7 @@ fn hirsel(h: Host, argv: List[String]) -> Result[(i64, String), String] waits {
     Ok((status, string.lossy_utf8(result.stdout.data)))
 }
 
-fn gate(h: Host, argv: List[String]) -> Result[bool, String] waits {
+fn gate(h: Host, argv: List[String]) -> Result[bool, String] {
     let o = options(argv)?
     let mut errors: List[String] = list.new()
     let floors = match verdict.floors(o.floors) {
