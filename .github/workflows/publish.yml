@@ -27,8 +27,8 @@ on:
 
 # The seed every library publishes with. Callers use this workflow at main, so this is the only place to change.
 env:
-  HIRSEL_PUBLISH_SEED: ''
-  HIRSEL_PUBLISH_SEED_SHA256: ''
+  HIRSEL_PUBLISH_SEED: 'bootstrap-87eeccef'
+  HIRSEL_PUBLISH_SEED_SHA256: 'ba354091accf4bb0ba6eb61181e791502b0a7ad6268581381bb9bafb07c63597'
 
 permissions: {}
 
